@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205aj";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ak";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205aj";
+} from "/static/reactbits.js?v=20261205ak";
 
 const isMobileViewport = typeof window !== "undefined" && window.innerWidth <= 768;
 const isLowPowerDevice = Boolean(
@@ -251,7 +251,7 @@ function App() {
   const [offlineBytes, setOfflineBytes] = useState(0);
   const offlineBlobUrlRef = useRef(null);
   const [downloadingKeys, setDownloadingKeys] = useState({});
-  const [appVersion, setAppVersion] = useState("1.1.2");
+  const [appVersion, setAppVersion] = useState("1.1.3");
   const [lanUrls, setLanUrls] = useState([]);
   const [adsConfig, setAdsConfig] = useState(null);
   const [updateInfo, setUpdateInfo] = useState(null);
@@ -1360,6 +1360,9 @@ function App() {
           <!-- Minimal Top-Right Controls -->
           <div class="am-top-corner" style=${{ position: "relative" }}>
             ${!sidebarOpen && html`<button class="am-subtle-icon" style=${{ marginRight: "auto" }} onClick=${() => setSidebarOpen(true)} title="Show Sidebar">${Icon.sidebar}</button>`}
+            ${Boolean(window.SimpPodAndroid?.openServerConfig) && html`
+              <button class="am-btn am-btn-sm" onClick=${() => window.SimpPodAndroid.openServerConfig()} title="Connect PC / Server URL">Server</button>
+            `}
             ${updateInfo?.updateAvailable && html`
               <button
                 class="am-btn am-btn-sm am-btn-accent"
