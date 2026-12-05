@@ -98,6 +98,9 @@ export class DspEngine {
     if (!AudioCtx) return;
 
     this.ctx = new AudioCtx();
+    // Mobile Safari creates AudioContexts suspended. Resume it during the same
+    // user gesture that starts playback so the first track is audible.
+    if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
     this.source = this.ctx.createMediaElementSource(this.audio);
 
     // 0. Preamp Stage

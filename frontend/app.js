@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205x";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205y";
 import {
   Aurora,
   ClickSpark,
@@ -718,7 +718,12 @@ function App() {
       await audioRef.current.play();
       setIsPlaying(true);
       sendMlFeedback(playable, "play");
-    } catch { setIsPlaying(false); }
+    } catch (err) {
+      setIsPlaying(false);
+      showToast(err?.name === "NotAllowedError"
+        ? "Tap Play to allow audio playback on this device."
+        : "This track could not start. Tap Play to retry or choose another track.");
+    }
 
     if (isRoomHost && activeRoom?.roomId && !syncingRemoteRef.current) {
       const syncPayload = { currentTrack: playable, isPlaying: true, positionSec: 0, queue: queueList || queue };
@@ -752,7 +757,7 @@ function App() {
       album: playable.album || "", duration: String(playable.durationSec || 0), videoId: playable.videoId || "",
     });
     fetch(`/api/lyrics?${lp}`).then((r) => r.json()).then(setLyrics).catch(() => setLyrics({ synced: false, lines: [], plain: "", source: "none" }));
-  }, [currentTrack, autoRadio, sendMlFeedback, isRoomHost, activeRoom?.roomId, queue]);
+  }, [currentTrack, autoRadio, sendMlFeedback, isRoomHost, activeRoom?.roomId, queue, showToast]);
 
   const togglePlay = () => {
     if (!currentTrack || !audioRef.current) return;
