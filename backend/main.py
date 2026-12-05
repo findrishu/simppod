@@ -500,7 +500,10 @@ async def api_stream(
     passthrough = {}
     for h in ("content-type", "content-length", "content-range", "accept-ranges"):
         if h in upstream.headers:
-            passthrough[h.title()] = upstream.headers[h]
+            val = upstream.headers[h]
+            if h == "content-type" and val.lower() in ("audio/x-m4p", "audio/x-m4a"):
+                val = "audio/mp4"
+            passthrough[h.title()] = val
     passthrough.setdefault("Content-Type", info.get("mime", "audio/mp4"))
     passthrough.setdefault("Accept-Ranges", "bytes")
     passthrough["Access-Control-Allow-Origin"] = "*"

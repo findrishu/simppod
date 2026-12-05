@@ -51,8 +51,9 @@ def _download_audio_sync(video_id: str) -> tuple[Path, str, int]:
         "no_warnings": True,
         "noplaylist": True,
         "nocheckcertificate": True,
-        "js_runtimes": _JS_RUNTIMES,
     }
+    if _JS_RUNTIMES:
+        opts["js_runtimes"] = _JS_RUNTIMES
     cookiefile = get_ytdlp_cookiefile()
     if cookiefile:
         opts["cookiefile"] = cookiefile

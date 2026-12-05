@@ -21,9 +21,9 @@ try:
 
     _bundled_deno = Path(getattr(sys, "_MEIPASS", "")) / ("deno.exe" if sys.platform == "win32" else "deno")
     _deno_path = str(_bundled_deno) if _bundled_deno.is_file() else deno.find_deno_bin()
-    _JS_RUNTIMES = {"deno": {"path": _deno_path}}
+    _JS_RUNTIMES: dict[str, Any] | None = {"deno": {"path": _deno_path}}
 except (ImportError, OSError):
-    _JS_RUNTIMES = {"deno": {}}
+    _JS_RUNTIMES = None
 
 
 def get_ytdlp_cookiefile() -> str | None:
@@ -554,8 +554,9 @@ async def resolve_audio_stream(
                 "no_warnings": True,
                 "noplaylist": True,
                 "skip_download": True,
-                "js_runtimes": _JS_RUNTIMES,
             }
+            if _JS_RUNTIMES:
+                opts["js_runtimes"] = _JS_RUNTIMES
             if cookiefile:
                 opts["cookiefile"] = cookiefile
             if player_client:

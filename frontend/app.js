@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205z";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205aa";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205z";
+} from "/static/reactbits.js?v=20261205aa";
 
 const { useState, useEffect, useRef, useCallback } = React;
 const html = htm.bind(React.createElement);
@@ -641,7 +641,7 @@ function App() {
     };
     const onTouchEnd = () => {
       window.clearTimeout(releaseTimer);
-      releaseTimer = window.setTimeout(() => { touching = false; }, 140);
+      releaseTimer = window.setTimeout(() => { touching = false; }, 550);
     };
     const onScroll = (event) => {
       if (!touching || !event.isTrusted) return;
