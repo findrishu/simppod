@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ak";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205al";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205ak";
+} from "/static/reactbits.js?v=20261205al";
 
 const isMobileViewport = typeof window !== "undefined" && window.innerWidth <= 768;
 const isLowPowerDevice = Boolean(
@@ -251,7 +251,7 @@ function App() {
   const [offlineBytes, setOfflineBytes] = useState(0);
   const offlineBlobUrlRef = useRef(null);
   const [downloadingKeys, setDownloadingKeys] = useState({});
-  const [appVersion, setAppVersion] = useState("1.1.3");
+  const [appVersion, setAppVersion] = useState("1.1.4");
   const [lanUrls, setLanUrls] = useState([]);
   const [adsConfig, setAdsConfig] = useState(null);
   const [updateInfo, setUpdateInfo] = useState(null);
@@ -1357,8 +1357,12 @@ function App() {
 
         <!-- Main Workspace -->
         <main ref=${mainRef} class="am-main">
-          <!-- Minimal Top-Right Controls -->
+          <!-- Minimal Top-Right Controls (+ Native Mobile Brand Header) -->
           <div class="am-top-corner" style=${{ position: "relative" }}>
+            <div class="sp-mob-brand" onClick=${() => navigateTo("home")}>
+              <img src="/static/assets/favicon-64.png" alt="SimpPod" />
+              <span>SimpPod</span>
+            </div>
             ${!sidebarOpen && html`<button class="am-subtle-icon" style=${{ marginRight: "auto" }} onClick=${() => setSidebarOpen(true)} title="Show Sidebar">${Icon.sidebar}</button>`}
             ${Boolean(window.SimpPodAndroid?.openServerConfig) && html`
               <button class="am-btn am-btn-sm" onClick=${() => window.SimpPodAndroid.openServerConfig()} title="Connect PC / Server URL">Server</button>
@@ -1460,6 +1464,29 @@ function App() {
               </div>
             `}
           </div>
+
+          ${["songs", "albums", "artists", "playlists", "recents", "dsp"].includes(view) && html`
+            <div class="sp-mob-subtabs">
+              ${[
+                ["songs", t.songs],
+                ["albums", t.albums],
+                ["artists", t.artists],
+                ["playlists", t.playlists],
+                ["recents", t.recents],
+                ["dsp", "Equalizer"],
+              ].map(([id, label]) => html`
+                <button
+                  key=${id}
+                  class=${`am-chip ${view === id ? "active" : ""}`}
+                  onClick=${() => {
+                    navigateTo(id);
+                    if (id === "playlists") loadSharedPlaylists();
+                    if (id === "recents") fetch("/api/replay-mix").then((r) => r.json()).then((d) => setReplayMix(d.tracks || [])).catch(() => {});
+                  }}
+                >${label}</button>
+              `)}
+            </div>
+          `}
 
           <!-- HOME (Minimal layout: Quick picks + Horizontal Shelves) -->
           ${view === "home" && html`
@@ -2275,8 +2302,9 @@ function App() {
         </main>
       </div>
 
-      <!-- Full-Width Sleek Bottom Player Bar -->
+      <!-- Full-Width Sleek Bottom Player Bar (Floating Mini-Player on Mobile) -->
       <footer class="am-player-dock">
+        <div class="sp-mob-mini-prog" aria-hidden="true"><div style=${{ width: `${duration > 0 ? Math.min(100, (curTime / duration) * 100) : 0}%` }}></div></div>
         <div class="am-dock-left">
           <img class="am-now-art" src=${currentTrack?.thumbnail || FALLBACK_ART} alt="" onClick=${() => currentTrack && setShowFull(true)} />
           <div class="am-now-meta">
@@ -2369,6 +2397,22 @@ function App() {
           />
         </div>
       </footer>
+
+      <!-- Native Mobile Bottom Tab Bar (Home · Search · Broadcast · Library) -->
+      <nav class="sp-mob-nav" aria-label="Mobile Navigation">
+        <button class=${`sp-mob-tab ${view === "home" ? "active" : ""}`} onClick=${() => navigateTo("home")}>
+          ${Icon.home}<span>${t.home}</span>
+        </button>
+        <button class=${`sp-mob-tab ${view === "search" ? "active" : ""}`} onClick=${() => navigateTo("search")}>
+          ${Icon.search}<span>${t.search}</span>
+        </button>
+        <button class=${`sp-mob-tab ${view === "broadcast" ? "active" : ""}`} onClick=${() => { navigateTo("broadcast"); fetchBroadcastRooms(); }}>
+          ${Icon.broadcast}<span>Broadcast</span>
+        </button>
+        <button class=${`sp-mob-tab ${["songs", "albums", "artists", "playlists", "recents", "dsp"].includes(view) ? "active" : ""}`} onClick=${() => navigateTo("songs")}>
+          ${Icon.songs}<span>${t.library}</span>
+        </button>
+      </nav>
 
       ${showQueue && html`
         <aside class="am-drawer">
