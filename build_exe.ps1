@@ -1,0 +1,50 @@
+# Build standalone Windows desktop software (no Python required on target PC)
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+$venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $venvPy)) {
+    Write-Error "Run SimpPod.bat once first to create .venv."
+    exit 1
+}
+
+Write-Host "Ensuring PyInstaller & Pillow are installed..." -ForegroundColor Cyan
+& $venvPy -m pip install --quiet pyinstaller pillow
+
+$commonArgs = @(
+    "--noconfirm",
+    "--clean",
+    "--windowed",
+    "--icon", "frontend\assets\simppod.ico",
+    "--add-data", "frontend;frontend",
+    "--add-data", "Videos;Videos",
+    "--add-data", "VERSION;.",
+    "--add-data", "LICENSE;.",
+    "--add-data", "THIRD_PARTY_LICENSES.md;.",
+    "--add-data", "README.md;.",
+    "--hidden-import", "uvicorn.logging",
+    "--hidden-import", "uvicorn.loops.auto",
+    "--hidden-import", "uvicorn.protocols.http.auto",
+    "--hidden-import", "uvicorn.protocols.websockets.auto",
+    "--hidden-import", "uvicorn.lifespan.on",
+    "--hidden-import", "websockets",
+    "--hidden-import", "sklearn.utils._cython_blas",
+    "--hidden-import", "sklearn.linear_model",
+    "--hidden-import", "sklearn.feature_extraction.text",
+    "--hidden-import", "ytmusicapi",
+    "--hidden-import", "yt_dlp"
+)
+
+Write-Host "Building SimpPod folder distribution (dist\SimpPod\SimpPod.exe)..." -ForegroundColor Cyan
+& $venvPy -m PyInstaller @commonArgs --onedir --name "SimpPod" desktop_app.py
+
+Write-Host "Packaging dist\SimpPod-Windows.zip..." -ForegroundColor Cyan
+$zipPath = Join-Path $PSScriptRoot "dist\SimpPod-Windows.zip"
+if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+Compress-Archive -Path (Join-Path $PSScriptRoot "dist\SimpPod\*") -DestinationPath $zipPath
+
+Write-Host "Building single-file portable EXE (dist\SimpPod-Portable.exe)..." -ForegroundColor Cyan
+& $venvPy -m PyInstaller @commonArgs --onefile --name "SimpPod-Portable" desktop_app.py
+
+Write-Host "Done! Ready to distribute:" -ForegroundColor Green
+Write-Host "  - Single-click EXE : dist\SimpPod-Portable.exe"
+Write-Host "  - Portable Folder  : dist\SimpPod\SimpPod.exe (zipped in dist\SimpPod-Windows.zip)"

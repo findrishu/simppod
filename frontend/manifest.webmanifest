@@ -1,0 +1,26 @@
+{
+  "name": "SimpPod — Music & Live Broadcast Player",
+  "short_name": "SimpPod",
+  "description": "Hybrid music streaming player with offline downloads, Studio Audio DSP, real-time Listen Together Broadcast & chat.",
+  "start_url": "/player",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#09090d",
+  "theme_color": "#09090d",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    {
+      "src": "/static/assets/favicon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/assets/simppod-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

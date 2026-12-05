@@ -1,0 +1,334 @@
+"""API and persistence tests for SimpPod."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+from backend import db, download_service, extras_service, ml_recommender, playlist_sync, ytmusic_service
+from backend.main import app
+
+
+class SimpPodApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._orig_db = db.DB_PATH
+        db.DB_PATH = Path(self._tmp.name) / "test_simppod.db"
+        db.init_db()
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        db.DB_PATH = self._orig_db
+        self._tmp.cleanup()
+
+    def test_health_and_frontend(self) -> None:
+        r = self.client.get("/api/health")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["status"], "ok")
+
+        page = self.client.get("/player")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("SimpPod", page.text)
+        self.assertIn("react.production.min.js", page.text)
+        self.assertIn("gsap.min.js", page.text)
+
+        vg = self.client.get("/videos/theme-goldfish.mp4", headers={"Range": "bytes=0-1023"})
+        self.assertIn(vg.status_code, (200, 206))
+        vv = self.client.get("/videos/theme-verdant.mp4", headers={"Range": "bytes=0-1023"})
+        self.assertIn(vv.status_code, (200, 206))
+
+    def test_ml_self_training_and_filters(self) -> None:
+        pref = self.client.post(
+            "/api/ml/preferences",
+            json={"favArtists": ["Daft Punk"], "favGenres": ["Electronic"], "activeMood": "chill"},
+        )
+        self.assertEqual(pref.status_code, 200)
+        self.assertIn("Daft Punk", pref.json()["favArtists"])
+
+        track = {
+            "videoId": "khnokW3Mw24",
+            "title": "Instant Crush",
+            "artist": "Daft Punk",
+            "album": "Random Access Memories",
+            "durationSec": 337,
+        }
+        fb = self.client.post("/api/ml/feedback", json={"track": track, "eventType": "favorite", "mood": "chill"})
+        self.assertEqual(fb.status_code, 200)
+        self.assertGreaterEqual(fb.json()["steps"], 2)
+
+        other = {
+            "videoId": "other1",
+            "title": "Random Song",
+            "artist": "Unknown Band",
+            "durationSec": 180,
+        }
+        ranked = self.client.post(
+            "/api/ml/recommend",
+            json={"tracks": [other, track], "mood": "chill", "artistFilter": "", "genreFilter": ""},
+        )
+        self.assertEqual(ranked.status_code, 200)
+        self.assertEqual(ranked.json()["tracks"][0]["videoId"], "khnokW3Mw24")
+
+        filtered = self.client.post(
+            "/api/ml/recommend",
+            json={"tracks": [other, track], "mood": "chill", "artistFilter": "Daft Punk", "genreFilter": ""},
+        )
+        self.assertEqual(len(filtered.json()["tracks"]), 1)
+
+    def test_subsonic_validation(self) -> None:
+        r = self.client.post(
+            "/api/sonora/subsonic",
+            json={"serverUrl": "ftp://bad", "username": "u", "password": "p", "query": ""},
+        )
+        self.assertEqual(r.status_code, 400)
+
+    def test_hd_thumbnail_upgrade_and_sync_parser(self) -> None:
+        u1 = ytmusic_service._upgrade_thumb_url("https://yt3.googleusercontent.com/abc=w120-h120-l90-rj")
+        self.assertIn("=w600-h600-l95-rj", u1)
+        u2 = ytmusic_service._upgrade_thumb_url("https://i.ytimg.com/vi/xyz/hqdefault.jpg")
+        self.assertTrue(u2.endswith("/sddefault.jpg"))
+
+        prov, sid, _ = playlist_sync.parse_playlist_source("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=123")
+        self.assertEqual(prov, "spotify")
+        self.assertEqual(sid, "37i9dQZF1DXcBWIGoYBM5M")
+
+        prov2, sid2, _ = playlist_sync.parse_playlist_source("https://music.youtube.com/playlist?list=VLPL12345")
+        self.assertEqual(prov2, "youtube")
+        self.assertEqual(sid2, "PL12345")
+
+    def test_background_sklearn_trainer(self) -> None:
+        self.client.post("/api/ml/preferences", json={"favArtists": ["Daft Punk"], "favGenres": ["Electronic"]})
+        res = ml_recommender.background_train_epoch()
+        self.assertGreaterEqual(res["bgEpochs"], 1)
+        prof = self.client.get("/api/ml/profile").json()
+        self.assertIn("scikit-learn", prof["engine"])
+
+    def test_open_playlist_sharing_lifecycle(self) -> None:
+        payload = {
+            "title": "Late Night Vinyl",
+            "description": "Open collaborative mix",
+            "author": "Tester",
+            "tags": ["chill", "vinyl"],
+            "tracks": [
+                {
+                    "videoId": "dQw4w9WgXcQ",
+                    "title": "Track One",
+                    "artist": "Artist A",
+                    "duration": "3:33",
+                    "durationSec": 213,
+                    "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+                    "source": "ytmusic",
+                }
+            ],
+            "isPublic": True,
+        }
+        created = self.client.post("/api/playlists/share", json=payload)
+        self.assertEqual(created.status_code, 200)
+        pl = created.json()["playlist"]
+        sid = pl["shareId"]
+        self.assertEqual(pl["trackCount"], 1)
+
+        listed = self.client.get("/api/playlists/shared?q=vinyl")
+        self.assertEqual(listed.status_code, 200)
+        self.assertTrue(any(p["shareId"] == sid for p in listed.json()["playlists"]))
+
+        # Open append (collaborative add)
+        appended = self.client.post(
+            f"/api/playlists/shared/{sid}/append",
+            json={
+                "videoId": "abc123xyz00",
+                "title": "Track Two",
+                "artist": "Artist B",
+                "duration": "4:01",
+                "durationSec": 241,
+                "source": "ytmusic",
+            },
+        )
+        self.assertEqual(appended.status_code, 200)
+        self.assertEqual(appended.json()["playlist"]["trackCount"], 2)
+
+        # Like and increment play counter
+        liked = self.client.post(f"/api/playlists/shared/{sid}/like")
+        self.assertEqual(liked.status_code, 200)
+        self.assertEqual(liked.json()["playlist"]["likes"], 1)
+
+        fetched = self.client.get(f"/api/playlists/shared/{sid}?play=true")
+        self.assertEqual(fetched.status_code, 200)
+        self.assertEqual(fetched.json()["playlist"]["plays"], 1)
+
+        # Direct share route renders SPA
+        share_route = self.client.get(f"/share/{sid}")
+        self.assertEqual(share_route.status_code, 200)
+
+    def test_replay_mix_history(self) -> None:
+        track = {
+            "videoId": "vid_001",
+            "title": "Replay Track",
+            "artist": "Simp Artist",
+            "duration": "2:30",
+            "durationSec": 150,
+            "source": "ytmusic",
+        }
+        self.client.post("/api/history", json=track)
+        self.client.post("/api/history", json=track)
+        mix = self.client.get("/api/replay-mix").json()["tracks"]
+        self.assertEqual(len(mix), 1)
+        self.assertEqual(mix[0]["playCount"], 2)
+
+        cleared = self.client.delete("/api/history")
+        self.assertEqual(cleared.status_code, 200)
+        self.assertGreaterEqual(cleared.json()["removed"], 2)
+        self.assertEqual(self.client.get("/api/replay-mix").json()["tracks"], [])
+
+    def test_lrc_parser(self) -> None:
+        lines = extras_service.parse_lrc("[00:12.50]First line\n[00:15.00]Second line")
+        self.assertEqual(len(lines), 2)
+        self.assertAlmostEqual(lines[0]["time"], 12.5)
+        self.assertEqual(lines[1]["text"], "Second line")
+
+    def test_lyrics_translate_endpoint(self) -> None:
+        r = self.client.post("/api/lyrics/translate", json={"lines": ["Hello", "Music"], "targetLang": "off"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["translations"], ["Hello", "Music"])
+
+    def test_offline_storage_and_app_info(self) -> None:
+        info = self.client.get("/api/app/info")
+        self.assertEqual(info.status_code, 200)
+        self.assertIn("version", info.json())
+
+        upd = self.client.get("/api/app/update-check")
+        self.assertEqual(upd.status_code, 200)
+        self.assertEqual(upd.json()["updateAvailable"], False)
+
+        # Simulate downloaded offline audio + cover in isolated temp DB dir
+        dl_dir = download_service.get_downloads_dir()
+        audio_file = dl_dir / "offline123.m4a"
+        audio_file.write_bytes(b"FAKE_AUDIO_BYTES_1234567890")
+        cover_file = dl_dir / "offline123.jpg"
+        cover_file.write_bytes(b"\xff\xd8\xff\xe0FAKEJPEG")
+
+        db.upsert_offline_track(
+            video_id="offline123",
+            title="Offline Song",
+            artist="Offline Artist",
+            album="Local Cache",
+            duration="0:10",
+            duration_sec=10,
+            thumbnail="https://example.com/art.jpg",
+            file_path=str(audio_file),
+            cover_path=str(cover_file),
+            file_size=audio_file.stat().st_size,
+            mime_type="audio/mp4",
+        )
+
+        listed = self.client.get("/api/offline/tracks")
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(len(listed.json()["tracks"]), 1)
+
+        # /api/stream/{video_id} must serve directly from disk offline
+        streamed = self.client.get("/api/stream/offline123")
+        self.assertEqual(streamed.status_code, 200)
+        self.assertEqual(streamed.content, b"FAKE_AUDIO_BYTES_1234567890")
+
+        cover = self.client.get("/api/offline/cover/offline123")
+        self.assertEqual(cover.status_code, 200)
+
+        removed = self.client.delete("/api/offline/offline123")
+        self.assertEqual(removed.status_code, 200)
+        self.assertTrue(removed.json()["ok"])
+        self.assertFalse(audio_file.exists())
+
+    def test_broadcast_and_seo_routes(self) -> None:
+        robots = self.client.get("/robots.txt")
+        self.assertEqual(robots.status_code, 200)
+        self.assertIn("Sitemap:", robots.text)
+
+        sitemap = self.client.get("/sitemap.xml")
+        self.assertEqual(sitemap.status_code, 200)
+        self.assertIn("/player", sitemap.text)
+
+        manifest = self.client.get("/manifest.webmanifest")
+        self.assertEqual(manifest.status_code, 200)
+        sw = self.client.get("/sw.js")
+        self.assertEqual(sw.status_code, 200)
+        fav = self.client.get("/favicon.ico")
+        self.assertEqual(fav.status_code, 200)
+        logo = self.client.get("/static/assets/simppod-logo.png")
+        self.assertEqual(logo.status_code, 200)
+
+        created = self.client.post(
+            "/api/broadcast/rooms",
+            json={
+                "title": "Test Listen Party",
+                "hostName": "DJ Test",
+                "currentTrack": {"videoId": "abc123", "title": "Night Song", "artist": "Simp Artist"},
+                "isPlaying": True,
+                "positionSec": 12.0,
+                "queue": [],
+            },
+        )
+        self.assertEqual(created.status_code, 200)
+        room = created.json()["room"]
+        rid = room["roomId"]
+
+        rooms = self.client.get("/api/broadcast/rooms")
+        self.assertEqual(rooms.status_code, 200)
+        self.assertTrue(any(r["roomId"] == rid for r in rooms.json()["rooms"]))
+
+        synced = self.client.post(f"/api/broadcast/rooms/{rid}/sync", json={"isPlaying": False, "positionSec": 45.0})
+        self.assertEqual(synced.status_code, 200)
+        self.assertFalse(synced.json()["room"]["isPlaying"])
+
+        chatted = self.client.post(f"/api/broadcast/rooms/{rid}/chat", json={"sender": "Guest", "text": "Great track!"})
+        self.assertEqual(chatted.status_code, 200)
+        self.assertEqual(chatted.json()["message"]["text"], "Great track!")
+
+        listen_page = self.client.get(f"/listen/{rid}")
+        self.assertEqual(listen_page.status_code, 200)
+        self.assertIn("Test Listen Party", listen_page.text)
+
+        # Multi-person WebSocket Listen Together + Live Chat test
+        with self.client.websocket_connect(f"/ws/broadcast/{rid}?name=Alice") as ws1:
+            hello1 = ws1.receive_json()
+            self.assertEqual(hello1["type"], "room_state")
+            with self.client.websocket_connect(f"/ws/broadcast/{rid}?name=Bob") as ws2:
+                hello2 = ws2.receive_json()
+                self.assertEqual(hello2["type"], "room_state")
+                self.assertGreaterEqual(len(hello2["room"]["listeners"]), 2)
+                ws1.send_json({"type": "chat", "text": "Hello Bob!"})
+                # Both Alice and Bob receive live chat message
+                seen1 = [ws1.receive_json() for _ in range(2)]
+                seen2 = ws2.receive_json()
+                self.assertTrue(any(m.get("type") == "chat_message" and m["message"]["text"] == "Hello Bob!" for m in seen1))
+                self.assertEqual(seen2["type"], "chat_message")
+                self.assertEqual(seen2["message"]["text"], "Hello Bob!")
+
+        deleted = self.client.delete(f"/api/broadcast/rooms/{rid}")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertTrue(deleted.json()["ok"])
+        missing = self.client.get(f"/api/broadcast/rooms/{rid}")
+        self.assertEqual(missing.status_code, 404)
+
+    def test_mood_genre_browse_fallback(self) -> None:
+        fake_ytm = mock.MagicMock()
+        fake_ytm.get_mood_playlists.side_effect = KeyError("navigationEndpoint")
+        fake_ytm.search.side_effect = [
+            [{"playlistId": "PL_AFR", "title": "African Beats", "author": "Curator", "thumbnails": []}],
+            [{"videoId": "vid_afr1", "title": "Calm Down", "artists": [{"name": "Rema"}], "duration_seconds": 219}],
+        ]
+        with mock.patch.object(ytmusic_service, "_ytm", fake_ytm):
+            r = self.client.get("/api/moods?params=ggMPOg1uX0UzWGxlRE5jMDVk&title=African")
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(len(body["items"]), 1)
+        self.assertEqual(body["items"][0]["playlistId"], "PL_AFR")
+        self.assertEqual(len(body["tracks"]), 1)
+        self.assertEqual(body["tracks"][0]["videoId"], "vid_afr1")
+
+
+if __name__ == "__main__":
+    unittest.main()

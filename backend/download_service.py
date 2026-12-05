@@ -1,0 +1,141 @@
+"""Offline audio & artwork download manager for SimpPod."""
+
+from __future__ import annotations
+
+import asyncio
+import mimetypes
+import re
+from pathlib import Path
+from typing import Any
+
+import httpx
+import yt_dlp
+
+from . import db
+
+_MIME_MAP = {
+    ".m4a": "audio/mp4",
+    ".mp4": "audio/mp4",
+    ".webm": "audio/webm",
+    ".opus": "audio/ogg",
+    ".ogg": "audio/ogg",
+    ".mp3": "audio/mpeg",
+}
+
+
+def get_downloads_dir() -> Path:
+    """Store offline downloads alongside the active SQLite DB folder."""
+    d = db.DB_PATH.parent / "downloads"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _safe_id(video_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", video_id.strip())[:48]
+
+
+def _download_audio_sync(video_id: str) -> tuple[Path, str, int]:
+    downloads_dir = get_downloads_dir()
+    safe = _safe_id(video_id)
+    for existing in downloads_dir.glob(f"{safe}.*"):
+        if existing.suffix.lower() in _MIME_MAP and existing.stat().st_size > 0:
+            return existing, _MIME_MAP[existing.suffix.lower()], existing.stat().st_size
+
+    outtmpl = str(downloads_dir / f"{safe}.%(ext)s")
+    opts = {
+        "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+        "outtmpl": outtmpl,
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "nocheckcertificate": True,
+    }
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+        ext = (info or {}).get("ext") or "m4a"
+        target = downloads_dir / f"{safe}.{ext}"
+        if not target.exists():
+            matches = [p for p in downloads_dir.glob(f"{safe}.*") if p.suffix.lower() in _MIME_MAP]
+            if not matches:
+                raise FileNotFoundError(f"Downloaded file missing for {video_id}")
+            target = matches[0]
+        mime = _MIME_MAP.get(target.suffix.lower()) or mimetypes.guess_type(str(target))[0] or "audio/mp4"
+        return target, mime, target.stat().st_size
+
+
+async def _cache_cover(video_id: str, thumb_url: str) -> str:
+    if not thumb_url or not thumb_url.startswith("http"):
+        return ""
+    downloads_dir = get_downloads_dir()
+    safe = _safe_id(video_id)
+    cover_path = downloads_dir / f"{safe}.jpg"
+    if cover_path.exists() and cover_path.stat().st_size > 0:
+        return str(cover_path)
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0), follow_redirects=True) as client:
+            resp = await client.get(thumb_url)
+            if resp.status_code == 200 and len(resp.content) > 200:
+                cover_path.write_bytes(resp.content)
+                return str(cover_path)
+    except Exception:
+        pass
+    return ""
+
+
+async def download_track_offline(track: dict[str, Any]) -> dict[str, Any]:
+    """Download track audio and cover art for offline playback."""
+    video_id = str(track.get("videoId") or "").strip()
+    if not video_id:
+        raise ValueError("Track has no videoId for offline download")
+
+    file_path, mime_type, file_size = await asyncio.to_thread(_download_audio_sync, video_id)
+    cover_path = await _cache_cover(video_id, str(track.get("thumbnail") or ""))
+
+    return db.upsert_offline_track(
+        video_id=video_id,
+        title=str(track.get("title") or "Unknown Track"),
+        artist=str(track.get("artist") or "Unknown Artist"),
+        album=str(track.get("album") or ""),
+        duration=str(track.get("duration") or "0:00"),
+        duration_sec=int(track.get("durationSec") or 0),
+        thumbnail=str(track.get("thumbnail") or ""),
+        file_path=str(file_path),
+        cover_path=cover_path,
+        file_size=int(file_size),
+        mime_type=mime_type,
+    )
+
+
+def resolve_local_audio_file(video_id: str) -> tuple[Path, str] | None:
+    """Return local audio file path + mime type if this track is saved offline."""
+    rec = db.get_offline_track(video_id)
+    if rec:
+        p = Path(rec["filePath"])
+        if p.exists() and p.is_file() and p.stat().st_size > 0:
+            return p, rec["mimeType"]
+    return None
+
+
+def resolve_local_cover_file(video_id: str) -> Path | None:
+    """Return local cached artwork file path if present."""
+    rec = db.get_offline_track(video_id)
+    if rec and rec.get("coverPath"):
+        p = Path(rec["coverPath"])
+        if p.exists() and p.is_file():
+            return p
+    return None
+
+
+def remove_offline_track(video_id: str) -> bool:
+    """Delete downloaded audio & cover files and remove the SQLite record."""
+    rec = db.get_offline_track(video_id)
+    if rec:
+        for key in ("filePath", "coverPath"):
+            raw = rec.get(key)
+            if raw:
+                try:
+                    Path(raw).unlink(missing_ok=True)
+                except Exception:
+                    pass
+    return db.delete_offline_track(video_id)

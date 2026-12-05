@@ -1,0 +1,2636 @@
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205w";
+import {
+  Aurora,
+  ClickSpark,
+  Dock,
+  GradientASCII,
+  JellyRadio,
+  LightRays,
+  PeekRating,
+  PulseHeart,
+  ShinyText,
+  StarBorder,
+} from "/static/reactbits.js?v=20261205v";
+
+const { useState, useEffect, useRef, useCallback } = React;
+const html = htm.bind(React.createElement);
+
+const THEMES = [
+  { id: "apple-dark", label: "Dark", dot: "#1c1c1e" },
+  { id: "apple-light", label: "Light", dot: "#ffffff" },
+  { id: "goldfish", label: "Goldfish", dot: "linear-gradient(135deg,#ff944d,#140a0d)" },
+  { id: "adaptive", label: "Ambient", dot: "conic-gradient(#fa243c,#5e5ce6,#30d158,#fa243c)" },
+  { id: "ascii", label: "ASCII", dot: "linear-gradient(135deg,#1e3fd8,#38bdf8)" },
+  { id: "rays", label: "Rays", dot: "linear-gradient(135deg,#f6f8ff,#38bdf8)" },
+];
+
+const REGIONS = [
+  { code: "us", label: "Global / US" },
+  { code: "jp", label: "Japan (日本)" },
+  { code: "in", label: "India (भारत)" },
+  { code: "kr", label: "Korea (한국)" },
+  { code: "gb", label: "UK" },
+  { code: "fr", label: "France" },
+];
+
+const I18N = {
+  en: {
+    home: "Home", search: "Search", recents: "Recents", library: "Library",
+    songs: "Songs", albums: "Albums", artists: "Artists", playlists: "Playlists",
+    pinned: "Pinned", quickPicks: "Quick picks", topHits: "Top Hits",
+    searchPlaceholder: "What do you want to listen to?", browse: "Browse",
+    smartMix: "Play Smart Mix",
+  },
+  ja: {
+    home: "ホーム", search: "検索", recents: "履歴", library: "ライブラリ",
+    songs: "曲", albums: "アルバム", artists: "アーティスト", playlists: "プレイリスト",
+    pinned: "ピン留め", quickPicks: "クイックピック", topHits: "トップヒット",
+    searchPlaceholder: "何を聴きたいですか？", browse: "ブラウズ",
+    smartMix: "スマートミックス",
+  },
+  hi: {
+    home: "होम", search: "खोजें", recents: "हाल ही में", library: "लाइब्रेरी",
+    songs: "गाने", albums: "एल्बम", artists: "कलाकार", playlists: "प्लेलिस्ट",
+    pinned: "पिन किए गए", quickPicks: "क्विक पिक्स", topHits: "टॉप हिट्स",
+    searchPlaceholder: "आप क्या सुनना चाहते हैं?", browse: "ब्राउज़ करें",
+    smartMix: "स्मार्ट मिक्स",
+  },
+  es: {
+    home: "Inicio", search: "Buscar", recents: "Recientes", library: "Biblioteca",
+    songs: "Canciones", albums: "Álbumes", artists: "Artistas", playlists: "Playlists",
+    pinned: "Fijados", quickPicks: "Selección rápida", topHits: "Éxitos",
+    searchPlaceholder: "¿Qué quieres escuchar?", browse: "Explorar",
+    smartMix: "Smart Mix",
+  },
+};
+
+const fmtTime = (sec) => {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const s = Math.floor(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+const FALLBACK_ART =
+  "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Crect width='240' height='240' fill='%23202024'/%3E%3Ctext x='50%25' y='52%25' dominant-baseline='middle' text-anchor='middle' fill='%23666' font-size='52'%3E%E2%99%AB%3C/text%3E%3C/svg%3E";
+
+// Minimal SF-style SVG icons
+const Icon = {
+  sidebar: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>`,
+  back: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 18l-6-6 6-6"/></svg>`,
+  fwd: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18l6-6-6-6"/></svg>`,
+  home: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>`,
+  search: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>`,
+  recents: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+  songs: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>`,
+  albums: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>`,
+  artists: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>`,
+  playlists: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"><path d="M4 6h16M4 12h16M4 18h10"/></svg>`,
+  pin: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M12 17v5M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/></svg>`,
+  refresh: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`,
+  eq: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>`,
+  shuffle: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>`,
+  prev: html`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2.4v14H6V5zm3.6 7 10.4 7V5L9.6 12z"/></svg>`,
+  next: html`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.6 5H18v14h-2.4V5zM4 19l10.4-7L4 5v14z"/></svg>`,
+  play: html`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5L7 4.5z"/></svg>`,
+  pause: html`<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4.2" height="15" rx="1.2"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.2"/></svg>`,
+  repeat: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>`,
+  lyrics: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a4 4 0 0 1-4 4H7l-4 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M8 9h8M8 13h5"/></svg>`,
+  queue: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2" fill="currentColor" stroke="none"/></svg>`,
+  volume: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>`,
+  expand: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
+  heartOutline: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg>`,
+  heartFilled: html`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg>`,
+  download: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>`,
+  check: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+  broadcast: html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1"/></svg>`,
+};
+
+function ShelfRow({ title, items, onItemClick }) {
+  const rowRef = useRef(null);
+  const scrollBy = (dir) => {
+    if (rowRef.current) rowRef.current.scrollBy({ left: dir * 540, behavior: "smooth" });
+  };
+  return html`
+    <section>
+      <div class="am-shelf-head">
+        <h2 class="am-shelf-title">${title}</h2>
+        <div class="am-shelf-arrows">
+          <button class="am-circle-arrow" onClick=${() => scrollBy(-1)} aria-label="Scroll left">‹</button>
+          <button class="am-circle-arrow" onClick=${() => scrollBy(1)} aria-label="Scroll right">›</button>
+        </div>
+      </div>
+      <div ref=${rowRef} class="am-hscroll">
+        ${items.map((item, i) => html`
+          <button key=${item.videoId || item.browseId || item.playlistId || item.itunesId || i} class="am-card" onClick=${() => onItemClick(item, i)}>
+            <div class="am-cover-box">
+              <img src=${item.thumbnail || FALLBACK_ART} alt="" loading="lazy" />
+              <span class="am-card-play">▶</span>
+            </div>
+            <div class="am-card-title">${item.title}</div>
+            <div class="am-card-sub">${item.artist || item.subtitle || ""}</div>
+          </button>
+        `)}
+      </div>
+    </section>
+  `;
+}
+
+function App() {
+  const audioRef = useRef(null);
+  const dspRef = useRef(null);
+  const mainRef = useRef(null);
+  const orb1Ref = useRef(null);
+  const orb2Ref = useRef(null);
+  const orb3Ref = useRef(null);
+  const ambientRef = useRef(null);
+  const adaptiveBgRef = useRef(null);
+  const goldfishVidRef = useRef(null);
+  const verdantVidRef = useRef(null);
+  const fullArtRef = useRef(null);
+  const fullBgRef = useRef(null);
+  const eqCanvasRef = useRef(null);
+  const lyricsBoxRef = useRef(null);
+  const activeLyricElRef = useRef(null);
+
+  const [viewHistory, setViewHistory] = useState(["home"]);
+  const [histIdx, setHistIdx] = useState(0);
+  const view = viewHistory[histIdx] || "home";
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [pinnedOpen, setPinnedOpen] = useState(true);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const [customThemes, setCustomThemes] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("simppod_custom_themes") || "[]"); } catch { return []; }
+  });
+  const [customThemeModal, setCustomThemeModal] = useState(false);
+
+  const [theme, setTheme] = useState(() => {
+    const saved = localStorage.getItem("simppod_theme_v4");
+    if (THEMES.some((t) => t.id === saved)) return saved;
+    try {
+      const ct = JSON.parse(localStorage.getItem("simppod_custom_themes") || "[]");
+      if (ct.some((t) => t.id === saved)) return saved;
+    } catch {}
+    return "rays";
+  });
+  const [lang, setLang] = useState(() => localStorage.getItem("simppod_lang") || "en");
+  const [region, setRegion] = useState(() => localStorage.getItem("simppod_region") || "us");
+  const [toastMsg, setToastMsg] = useState("");
+  const [beatPulseOn, setBeatPulseOn] = useState(() => JSON.parse(localStorage.getItem("simppod_beat_pulse") ?? "true"));
+
+  const t = I18N[lang] || I18N.en;
+  const showToast = useCallback((msg) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg((cur) => (cur === msg ? "" : cur)), 2600);
+  }, []);
+
+  const [homeData, setHomeData] = useState({ shelves: [], charts: [], moods: [] });
+  const [sonoraCharts, setSonoraCharts] = useState([]);
+  const [rankedCharts, setRankedCharts] = useState([]);
+  const [filteredAlbums, setFilteredAlbums] = useState([]);
+  const [filterLoading, setFilterLoading] = useState(false);
+  const [moodPlaylists, setMoodPlaylists] = useState(null);
+  const [moodLoading, setMoodLoading] = useState("");
+  const moodResultsRef = useRef(null);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchProvider, setSearchProvider] = useState("all");
+  const [searchData, setSearchData] = useState(null);
+  const [drilldown, setDrilldown] = useState(null);
+
+  const [queue, setQueue] = useState([]);
+  const [queueIdx, setQueueIdx] = useState(-1);
+  const [currentTrack, setCurrentTrack] = useState(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [curTime, setCurTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(0.9);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState("off");
+  const [sponsorSegs, setSponsorSegs] = useState([]);
+  const [sbEnabled, setSbEnabled] = useState(() => JSON.parse(localStorage.getItem("simppod_sb") ?? "true"));
+  const [autoRadio, setAutoRadio] = useState(() => JSON.parse(localStorage.getItem("simppod_autoradio") ?? "true"));
+  const [, setDspTick] = useState(0);
+  const syncDspUi = () => { dspRef.current?.applyAll(); setDspTick((n) => n + 1); };
+
+  const [lyrics, setLyrics] = useState({ synced: false, lines: [], plain: "", source: "none" });
+  const [lyricOffset, setLyricOffset] = useState(0);
+  const [transLang, setTransLang] = useState(() => localStorage.getItem("simppod_trans_lang") || "off");
+  const [translatedLines, setTranslatedLines] = useState([]);
+  const [showFull, setShowFull] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
+  const [showGuide, setShowGuide] = useState(() => !localStorage.getItem("simppod_welcomed_v2"));
+  const [shareModal, setShareModal] = useState(null);
+  const [addPlTrack, setAddPlTrack] = useState(null);
+
+  const [favorites, setFavorites] = useState(() => JSON.parse(localStorage.getItem("simppod_favs") || "[]"));
+  const [localPlaylists, setLocalPlaylists] = useState(() => JSON.parse(localStorage.getItem("simppod_playlists") || "[]"));
+  const [pinnedItems, setPinnedItems] = useState(() => JSON.parse(localStorage.getItem("simppod_pinned") || "[]"));
+  const [savedAlbums, setSavedAlbums] = useState(() => JSON.parse(localStorage.getItem("simppod_albums") || "[]"));
+  const [localTracks, setLocalTracks] = useState([]);
+  const [offlineTracks, setOfflineTracks] = useState([]);
+  const [offlineBytes, setOfflineBytes] = useState(0);
+  const [downloadingKeys, setDownloadingKeys] = useState({});
+  const [appVersion, setAppVersion] = useState("1.0.0");
+  const [lanUrls, setLanUrls] = useState([]);
+  const [userRating, setUserRating] = useState(() => Number(localStorage.getItem("simppod_user_rating") || "0"));
+  const [activeScene, setActiveScene] = useState("studio-reset");
+  const [activeEqPreset, setActiveEqPreset] = useState(() => dspRef.current?.activePreset || "flat");
+  const [replayMix, setReplayMix] = useState([]);
+
+  // Broadcast Listen-Together + Live Chat state
+  const [broadcastRooms, setBroadcastRooms] = useState([]);
+  const [activeRoom, setActiveRoom] = useState(null);
+  const [isRoomHost, setIsRoomHost] = useState(false);
+  const [listenerName, setListenerName] = useState(() => localStorage.getItem("simppod_name") || "Listener");
+  const [roomTitleInput, setRoomTitleInput] = useState("Chill Listening Room");
+  const [joinCodeInput, setJoinCodeInput] = useState("");
+  const [chatInput, setChatInput] = useState("");
+  const wsRef = useRef(null);
+  const chatBoxRef = useRef(null);
+  const syncingRemoteRef = useRef(false);
+  const [sharedPlaylists, setSharedPlaylists] = useState([]);
+  const [syncedPlaylists, setSyncedPlaylists] = useState([]);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [activePlaylist, setActivePlaylist] = useState(null);
+  const [sharedFilter, setSharedFilter] = useState("");
+  const [artistPreview, setArtistPreview] = useState(null);
+
+  const [mlProfile, setMlProfile] = useState({
+    steps: 0,
+    confidence: 25,
+    detectedMood: "chill",
+    favArtists: [],
+    favGenres: [],
+    topGenres: [],
+    availableGenres: ["Pop", "Hip-Hop", "Lo-Fi", "Indie", "Electronic", "Rock", "R&B", "Desi / Hindi", "Jazz", "Classical"],
+    availableMoods: ["auto", "chill", "focus", "energy", "late-night", "feel-good"],
+  });
+  const [filterMood, setFilterMood] = useState("auto");
+  const [filterGenre, setFilterGenre] = useState("");
+  const [filterArtist, setFilterArtist] = useState("");
+
+  const beatCountRef = useRef(0);
+  const beatSignalRef = useRef({ isBeat: false, pulse: 0, bass: 0, energy: 0 });
+  const [adaptivePalette, setAdaptivePalette] = useState(["#fa243c", "#5e5ce6", "#38bdf8"]);
+  const completedLoggedRef = useRef(false);
+  const lastSkippedUuidRef = useRef(null);
+  const draggingBandRef = useRef(-1);
+
+  const navigateTo = useCallback((nextView) => {
+    setViewHistory((prev) => {
+      const sliced = prev.slice(0, histIdx + 1);
+      if (sliced[sliced.length - 1] === nextView) return sliced;
+      setHistIdx(sliced.length);
+      return [...sliced, nextView];
+    });
+  }, [histIdx]);
+
+  const goBack = () => { if (histIdx > 0) setHistIdx((i) => i - 1); };
+  const goFwd = () => { if (histIdx < viewHistory.length - 1) setHistIdx((i) => i + 1); };
+
+  const activeCustomTheme = customThemes.find((ct) => ct.id === theme) || null;
+  const allThemes = [...THEMES, ...customThemes];
+
+  // Sync theme + custom theme vars + video backgrounds + GSAP crossfade
+  useEffect(() => {
+    localStorage.setItem("simppod_theme_v4", theme);
+    localStorage.setItem("simppod_custom_themes", JSON.stringify(customThemes));
+    const rootStyle = document.documentElement.style;
+    if (activeCustomTheme) {
+      const isDark = activeCustomTheme.lightText !== false;
+      document.documentElement.setAttribute("data-theme", isDark ? "apple-dark" : "apple-light");
+      rootStyle.setProperty("--bg", activeCustomTheme.bgColor || (isDark ? "#09090d" : "#f5f5f7"));
+      rootStyle.setProperty("--accent", activeCustomTheme.accent || "#fa243c");
+      rootStyle.setProperty("--accent-soft", `${activeCustomTheme.accent || "#fa243c"}38`);
+      rootStyle.setProperty("--sidebar-bg", isDark ? "rgba(18, 18, 24, 0.72)" : "rgba(246, 246, 248, 0.78)");
+      rootStyle.setProperty("--player-bg", isDark ? "rgba(18, 18, 24, 0.80)" : "rgba(250, 250, 252, 0.84)");
+      rootStyle.setProperty("--surface", isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.74)");
+    } else {
+      ["--bg", "--accent", "--sidebar-bg", "--player-bg", "--surface"].forEach((k) => rootStyle.removeProperty(k));
+      if (!["adaptive", "ascii", "rays"].includes(theme)) {
+        rootStyle.removeProperty("--accent-soft");
+        rootStyle.removeProperty("--adaptive-accent");
+        rootStyle.removeProperty("--adaptive-accent-2");
+      }
+      document.documentElement.setAttribute("data-theme", theme);
+    }
+    if (goldfishVidRef.current) {
+      if (theme === "goldfish") goldfishVidRef.current.play().catch(() => {});
+      else goldfishVidRef.current.pause();
+    }
+    if (verdantVidRef.current) {
+      if (theme === "verdant") verdantVidRef.current.play().catch(() => {});
+      else verdantVidRef.current.pause();
+    }
+    if (window.gsap && mainRef.current) {
+      gsap.fromTo(mainRef.current, { opacity: 0.94 }, { opacity: 1, duration: 0.3, ease: "power2.out" });
+    }
+  }, [theme, customThemes, activeCustomTheme]);
+
+  // Close theme menu cleanly on Escape
+  useEffect(() => {
+    if (!themeMenuOpen) return;
+    const onKey = (e) => { if (e.key === "Escape") setThemeMenuOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [themeMenuOpen]);
+
+  // GSAP subtle entrance
+  useEffect(() => {
+    if (!window.gsap) return;
+    const targets = document.querySelectorAll(".am-card, .am-track-row, .browse-tile");
+    if (targets.length) {
+      gsap.fromTo(
+        Array.from(targets).slice(0, 18),
+        { y: 8, opacity: 0 },
+        { y: 0, opacity: 1, duration: 0.28, stagger: 0.015, ease: "power2.out", clearProps: "transform" }
+      );
+    }
+  }, [view, rankedCharts, searchData, sharedPlaylists]);
+
+  useEffect(() => {
+    if (audioRef.current && !dspRef.current) {
+      dspRef.current = new DspEngine(audioRef.current);
+      audioRef.current.volume = volume;
+    }
+  }, []);
+
+  // Adaptive two-tone color sampler from artwork
+  useEffect(() => {
+    const thumb = currentTrack?.thumbnail;
+    if (!thumb) return;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = 12; c.height = 12;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0, 12, 12);
+        const d = ctx.getImageData(0, 0, 12, 12).data;
+        let r1 = 0, g1 = 0, b1 = 0, n1 = 0;
+        let r2 = 0, g2 = 0, b2 = 0, n2 = 0;
+        for (let idx = 0; idx < 144; idx++) {
+          const i = idx * 4;
+          if (d[i] + d[i + 1] + d[i + 2] > 54) {
+            if (idx < 72) { r1 += d[i]; g1 += d[i + 1]; b1 += d[i + 2]; n1++; }
+            else { r2 += d[i]; g2 += d[i + 1]; b2 += d[i + 2]; n2++; }
+          }
+        }
+        if (n1) {
+          const ar = Math.min(255, Math.round((r1 / n1) * 1.28));
+          const ag = Math.min(255, Math.round((g1 / n1) * 1.28));
+          const ab = Math.min(255, Math.round((b1 / n1) * 1.28));
+          const hex1 = `#${ar.toString(16).padStart(2, "0")}${ag.toString(16).padStart(2, "0")}${ab.toString(16).padStart(2, "0")}`;
+          document.documentElement.style.setProperty("--adaptive-accent", `rgb(${ar}, ${ag}, ${ab})`);
+          if (!activeCustomTheme && ["adaptive", "ascii", "rays"].includes(theme)) {
+            document.documentElement.style.setProperty("--accent-soft", `rgba(${ar}, ${ag}, ${ab}, 0.24)`);
+          }
+          setAdaptivePalette((p) => [hex1, p[1], "#38bdf8"]);
+        }
+        if (n2) {
+          const br = Math.min(255, Math.round((r2 / n2) * 1.25));
+          const bg = Math.min(255, Math.round((g2 / n2) * 1.25));
+          const bb = Math.min(255, Math.round((b2 / n2) * 1.25));
+          const hex2 = `#${br.toString(16).padStart(2, "0")}${bg.toString(16).padStart(2, "0")}${bb.toString(16).padStart(2, "0")}`;
+          document.documentElement.style.setProperty("--adaptive-accent-2", `rgb(${br}, ${bg}, ${bb})`);
+          setAdaptivePalette((p) => [p[0], hex2, "#a5d8ff"]);
+        }
+      } catch {}
+    };
+    img.src = thumb.startsWith("https://") ? `/api/artwork-proxy?url=${encodeURIComponent(thumb)}` : thumb;
+  }, [currentTrack?.thumbnail, theme, activeCustomTheme]);
+
+  // 60FPS GSAP Beat-Sync Loop
+  useEffect(() => {
+    let rafId = 0;
+    const scaleOrb1 = orb1Ref.current && window.gsap ? gsap.quickTo(orb1Ref.current, "scale", { duration: 0.14, ease: "power2.out" }) : null;
+    const scaleOrb2 = orb2Ref.current && window.gsap ? gsap.quickTo(orb2Ref.current, "scale", { duration: 0.18, ease: "power2.out" }) : null;
+    const scaleOrb3 = orb3Ref.current && window.gsap ? gsap.quickTo(orb3Ref.current, "scale", { duration: 0.2, ease: "power2.out" }) : null;
+    const fadeAmbient = ambientRef.current && window.gsap ? gsap.quickTo(ambientRef.current, "opacity", { duration: 0.12, ease: "power2.out" }) : null;
+    const scaleAmbient = ambientRef.current && window.gsap ? gsap.quickTo(ambientRef.current, "scale", { duration: 0.18, ease: "power2.out" }) : null;
+    const scaleAdaptive = adaptiveBgRef.current && window.gsap ? gsap.quickTo(adaptiveBgRef.current, "scale", { duration: 0.22, ease: "power2.out" }) : null;
+    const scaleGold = goldfishVidRef.current && window.gsap ? gsap.quickTo(goldfishVidRef.current, "scale", { duration: 0.18, ease: "power2.out" }) : null;
+    const scaleVerd = verdantVidRef.current && window.gsap ? gsap.quickTo(verdantVidRef.current, "scale", { duration: 0.18, ease: "power2.out" }) : null;
+    const scaleArt = fullArtRef.current && window.gsap ? gsap.quickTo(fullArtRef.current, "scale", { duration: 0.14, ease: "power2.out" }) : null;
+
+    const tick = () => {
+      rafId = requestAnimationFrame(tick);
+      if (!isPlaying || !dspRef.current) {
+        beatSignalRef.current = { isBeat: false, pulse: 0, bass: 0, energy: 0 };
+        return;
+      }
+      if (audioRef.current && showFull) {
+        setCurTime(audioRef.current.currentTime || 0);
+      }
+      const { isBeat, pulse, bass, energy } = dspRef.current.detectBeat();
+      beatSignalRef.current = beatPulseOn ? { isBeat, pulse, bass, energy: energy || 0 } : { isBeat: false, pulse: 0, bass: 0, energy: 0 };
+      if (beatPulseOn) {
+        if (scaleOrb1) scaleOrb1(1 + pulse * 0.34);
+        if (scaleOrb2) scaleOrb2(1 + (bass || pulse * 0.7) * 0.3);
+        if (scaleOrb3) scaleOrb3(1 + ((energy || pulse) * 0.28));
+        if (fadeAmbient) fadeAmbient(Math.min(1, 0.56 + pulse * 0.44));
+        if (scaleAmbient) scaleAmbient(1 + pulse * 0.06);
+        if (scaleAdaptive && theme === "adaptive") scaleAdaptive(1.02 + pulse * 0.08);
+        if (scaleGold && theme === "goldfish") scaleGold(1 + pulse * 0.04);
+        if (scaleVerd && theme === "verdant") scaleVerd(1 + pulse * 0.04);
+        if (scaleArt && showFull) scaleArt(1 + pulse * 0.045);
+        if (fullBgRef.current && showFull) fullBgRef.current.style.transform = `scale(${1 + Math.max(bass, pulse * 0.6) * 0.08})`;
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying, beatPulseOn, showFull, theme]);
+
+  useEffect(() => { localStorage.setItem("simppod_favs", JSON.stringify(favorites)); }, [favorites]);
+  useEffect(() => { localStorage.setItem("simppod_playlists", JSON.stringify(localPlaylists)); }, [localPlaylists]);
+  useEffect(() => { localStorage.setItem("simppod_pinned", JSON.stringify(pinnedItems)); }, [pinnedItems]);
+  useEffect(() => { localStorage.setItem("simppod_albums", JSON.stringify(savedAlbums)); }, [savedAlbums]);
+
+  const sendMlFeedback = useCallback(async (track, eventType, moodOverride = filterMood) => {
+    if (!track || track.source === "local") return;
+    try {
+      const res = await fetch("/api/ml/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ track, eventType, mood: moodOverride }),
+      });
+      if (res.ok) setMlProfile(await res.json());
+    } catch {}
+  }, [filterMood]);
+
+  const loadHomeAndMl = useCallback(async (cc = region) => {
+    const [mlRes, homeRes, sonRes] = await Promise.allSettled([
+      fetch("/api/ml/profile"),
+      fetch("/api/home"),
+      fetch(`/api/sonora/charts?limit=12&country=${encodeURIComponent(cc)}`),
+    ]);
+    if (mlRes.status === "fulfilled" && mlRes.value.ok) setMlProfile(await mlRes.value.json());
+    if (sonRes.status === "fulfilled" && sonRes.value.ok) setSonoraCharts((await sonRes.value.json()).tracks || []);
+    if (homeRes.status === "fulfilled" && homeRes.value.ok) {
+      const d = await homeRes.value.json();
+      setHomeData(d);
+      setRankedCharts(d.charts || []);
+    }
+  }, [region]);
+
+  const loadSharedPlaylists = useCallback(async (q = sharedFilter) => {
+    const [shRes, syRes] = await Promise.allSettled([
+      fetch(`/api/playlists/shared?q=${encodeURIComponent(q)}`),
+      fetch("/api/playlists/synced"),
+    ]);
+    if (shRes.status === "fulfilled" && shRes.value.ok) {
+      setSharedPlaylists((await shRes.value.json()).playlists || []);
+    }
+    if (syRes.status === "fulfilled" && syRes.value.ok) {
+      setSyncedPlaylists((await syRes.value.json()).playlists || []);
+    }
+  }, [sharedFilter]);
+
+  const openSharedDetail = useCallback(async (shareId, countPlay = false) => {
+    navigateTo("playlists");
+    const res = await fetch(`/api/playlists/shared/${encodeURIComponent(shareId)}?play=${countPlay}`);
+    if (res.ok) setActivePlaylist({ kind: "shared", data: (await res.json()).playlist });
+  }, [navigateTo]);
+
+  const loadOfflineTracks = useCallback(async () => {
+    try {
+      const r = await fetch("/api/offline/tracks");
+      if (r.ok) {
+        const d = await r.json();
+        setOfflineTracks(d.tracks || []);
+        setOfflineBytes(d.totalBytes || 0);
+      }
+    } catch {}
+  }, []);
+
+  const offlineKey = (tr) => tr?.videoId || `${tr?.title || ""}|${tr?.artist || ""}`;
+  const isDownloaded = (tr) => Boolean(tr?.videoId && offlineTracks.some((x) => x.videoId === tr.videoId));
+
+  const downloadTrackOffline = useCallback(async (tr) => {
+    if (!tr || tr.source === "local") return;
+    const key = offlineKey(tr);
+    if (downloadingKeys[key]) return;
+    setDownloadingKeys((p) => ({ ...p, [key]: true }));
+    showToast(`Downloading: ${tr.title}`);
+    try {
+      const r = await fetch("/api/offline/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          videoId: tr.videoId || "",
+          title: tr.title || "Unknown Track",
+          artist: tr.artist || "Unknown Artist",
+          album: tr.album || "",
+          duration: tr.duration || "0:00",
+          durationSec: tr.durationSec || 0,
+          thumbnail: tr.thumbnail || "",
+        }),
+      });
+      if (r.ok) {
+        await loadOfflineTracks();
+        showToast(`Saved offline: ${tr.title}`);
+      } else {
+        showToast("Download failed");
+      }
+    } catch {
+      showToast("Download failed");
+    } finally {
+      setDownloadingKeys((p) => { const n = { ...p }; delete n[key]; return n; });
+    }
+  }, [downloadingKeys, loadOfflineTracks, showToast]);
+
+  const removeOfflineTrack = useCallback(async (videoId) => {
+    if (!videoId) return;
+    await fetch(`/api/offline/${encodeURIComponent(videoId)}`, { method: "DELETE" });
+    await loadOfflineTracks();
+    showToast("Removed offline song");
+  }, [loadOfflineTracks, showToast]);
+
+  const fetchBroadcastRooms = useCallback(async () => {
+    try {
+      const r = await fetch("/api/broadcast/rooms");
+      if (r.ok) setBroadcastRooms((await r.json()).rooms || []);
+    } catch {}
+  }, []);
+
+  const connectBroadcastRoom = useCallback(async (roomId, asHost = false) => {
+    if (!roomId) return;
+    if (wsRef.current) { try { wsRef.current.close(); } catch {} wsRef.current = null; }
+    localStorage.setItem("simppod_name", listenerName || "Listener");
+    setIsRoomHost(asHost);
+
+    const res = await fetch(`/api/broadcast/rooms/${encodeURIComponent(roomId)}`);
+    if (!res.ok) { showToast("Broadcast room not found"); return; }
+    const initialSnap = (await res.json()).room;
+    setActiveRoom(initialSnap);
+    navigateTo("broadcast");
+
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${proto}://${location.host}/ws/broadcast/${encodeURIComponent(roomId)}?name=${encodeURIComponent(listenerName || "Listener")}`);
+    wsRef.current = ws;
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "room_state" || msg.type === "state_update" || msg.type === "listeners_update") {
+          setActiveRoom((prev) => ({
+            ...msg.room,
+            chat: msg.room?.chat || prev?.chat || [],
+          }));
+        } else if (msg.type === "chat_message" && msg.message) {
+          setActiveRoom((prev) => prev ? { ...prev, chat: [...(prev.chat || []), msg.message] } : prev);
+        } else if (msg.type === "room_closed") {
+          setActiveRoom(null);
+          setIsRoomHost(false);
+          fetchBroadcastRooms();
+          showToast("Broadcast room closed");
+        } else if (msg.type === "reaction") {
+          showToast(`${msg.sender} reacted ${msg.emoji}`);
+        }
+      } catch {}
+    };
+    ws.onclose = () => { if (wsRef.current === ws) wsRef.current = null; };
+  }, [listenerName, navigateTo, showToast]);
+
+  const leaveBroadcastRoom = useCallback(() => {
+    if (wsRef.current) { try { wsRef.current.close(); } catch {} wsRef.current = null; }
+    setActiveRoom(null);
+    setIsRoomHost(false);
+    fetchBroadcastRooms();
+  }, [fetchBroadcastRooms]);
+
+  // Keep chat scrolled to latest message
+  useEffect(() => {
+    if (chatBoxRef.current) chatBoxRef.current.scrollTop = chatBoxRef.current.scrollHeight;
+  }, [activeRoom?.chat?.length]);
+
+  // Register Service Worker + AudioContext background resume
+  useEffect(() => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+    const onVis = () => {
+      if (!document.hidden && isPlaying) {
+        dspRef.current?.ctx?.resume().catch(() => {});
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [isPlaying]);
+
+  useEffect(() => {
+    loadHomeAndMl();
+    loadOfflineTracks();
+    fetchBroadcastRooms();
+    fetch("/api/app/info").then((r) => r.ok ? r.json() : null).then((d) => {
+      if (d?.version) setAppVersion(d.version);
+      if (d?.lanUrls) setLanUrls(d.lanUrls);
+    }).catch(() => {});
+    const m = location.pathname.match(/^\/share\/([^/]+)/);
+    const sid = m?.[1] || new URLSearchParams(location.search).get("share");
+    if (sid) { loadSharedPlaylists(""); openSharedDetail(sid, true); }
+    const lm = location.pathname.match(/^\/listen\/([^/]+)/);
+    const rid = lm?.[1] || new URLSearchParams(location.search).get("room");
+    if (rid) connectBroadcastRoom(rid, false);
+  }, [loadHomeAndMl, loadOfflineTracks, fetchBroadcastRooms, loadSharedPlaylists, openSharedDetail, connectBroadcastRoom]);
+
+  useEffect(() => {
+    const hasFilter = filterMood !== "auto" || filterGenre !== "" || filterArtist !== "";
+    if (!hasFilter) {
+      setFilteredAlbums([]);
+      if (!homeData.charts?.length) return;
+      fetch("/api/ml/recommend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tracks: homeData.charts, mood: "auto", artistFilter: "", genreFilter: "" }),
+      })
+        .then((r) => r.json())
+        .then((d) => setRankedCharts(d.tracks || homeData.charts))
+        .catch(() => {});
+      return;
+    }
+
+    let cancelled = false;
+    setFilterLoading(true);
+    const qs = new URLSearchParams({ mood: filterMood, artist: filterArtist, genre: filterGenre });
+    fetch(`/api/ml/smart-mix?${qs}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancelled) return;
+        setRankedCharts(d.tracks || []);
+        setFilteredAlbums(d.albums || []);
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setFilterLoading(false); });
+    return () => { cancelled = true; };
+  }, [homeData.charts, filterMood, filterGenre, filterArtist]);
+
+  const playTrack = useCallback(async (track, queueList = null, idx = null) => {
+    if (!track || !audioRef.current) return;
+    dspRef.current?.ensureGraph();
+    setLyricOffset(0);
+
+    if (currentTrack && audioRef.current.duration > 30 && audioRef.current.currentTime > 2 && audioRef.current.currentTime < 25 && !completedLoggedRef.current) {
+      sendMlFeedback(currentTrack, "skip");
+    }
+
+    const keyOf = (t) => t.videoId || t.deezerId || t.itunesId || t.title;
+    if (queueList) {
+      setQueue(queueList);
+      setQueueIdx(idx ?? queueList.findIndex((t) => keyOf(t) === keyOf(track)));
+    } else {
+      setQueue((prev) => {
+        const found = prev.findIndex((t) => keyOf(t) === keyOf(track));
+        if (found >= 0) { setQueueIdx(found); return prev; }
+        setQueueIdx(prev.length);
+        return [...prev, track];
+      });
+    }
+
+    const playable = { ...track };
+    setCurrentTrack(playable);
+    setSponsorSegs([]);
+    lastSkippedUuidRef.current = null;
+    completedLoggedRef.current = false;
+
+    if ((playable.source === "deezer" || playable.source === "apple" || playable.source === "saavn" || playable.source === "spotify") && !playable.videoId) {
+      try {
+        const r = await fetch(`/api/sonora/resolve-track?title=${encodeURIComponent(playable.title)}&artist=${encodeURIComponent(playable.artist)}`);
+        if (r.ok) playable.videoId = (await r.json()).videoId;
+        setCurrentTrack({ ...playable });
+      } catch {}
+    }
+
+    const src = playable.source === "local"
+      ? playable.objectUrl
+      : playable.videoId
+      ? `/api/stream/${encodeURIComponent(playable.videoId)}`
+      : playable.previewUrl;
+    if (!src) return;
+
+    audioRef.current.src = src;
+    audioRef.current.playbackRate = dspRef.current?.state.speed || 1.0;
+    try {
+      await audioRef.current.play();
+      setIsPlaying(true);
+      sendMlFeedback(playable, "play");
+    } catch { setIsPlaying(false); }
+
+    if (isRoomHost && activeRoom?.roomId && !syncingRemoteRef.current) {
+      const syncPayload = { currentTrack: playable, isPlaying: true, positionSec: 0, queue: queueList || queue };
+      if (wsRef.current?.readyState === 1) {
+        wsRef.current.send(JSON.stringify({ type: "sync_state", ...syncPayload }));
+      } else {
+        fetch(`/api/broadcast/rooms/${encodeURIComponent(activeRoom.roomId)}/sync`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(syncPayload),
+        }).catch(() => {});
+      }
+    }
+
+    if (playable.videoId && !playable.videoId.startsWith("local_")) {
+      fetch("/api/history", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(playable) }).catch(() => {});
+      fetch(`/api/sponsorblock/${encodeURIComponent(playable.videoId)}`).then((r) => r.json()).then((d) => setSponsorSegs(d.segments || [])).catch(() => {});
+      if (autoRadio) {
+        fetch("/api/radio", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ videoIds: [playable.videoId], limit: 12 }),
+        }).then((r) => r.json()).then((d) => {
+          setQueue((prev) => {
+            const seen = new Set(prev.map((x) => x.videoId).filter(Boolean));
+            return [...prev, ...(d.tracks || []).filter((x) => x.videoId && !seen.has(x.videoId))];
+          });
+        }).catch(() => {});
+      }
+    }
+
+    const lp = new URLSearchParams({
+      title: playable.title || "", artist: playable.artist || "",
+      album: playable.album || "", duration: String(playable.durationSec || 0), videoId: playable.videoId || "",
+    });
+    fetch(`/api/lyrics?${lp}`).then((r) => r.json()).then(setLyrics).catch(() => setLyrics({ synced: false, lines: [], plain: "", source: "none" }));
+  }, [currentTrack, autoRadio, sendMlFeedback, isRoomHost, activeRoom?.roomId, queue]);
+
+  const togglePlay = () => {
+    if (!currentTrack || !audioRef.current) return;
+    dspRef.current?.ensureGraph();
+    const willPlay = audioRef.current.paused;
+    if (willPlay) audioRef.current.play().catch(() => {});
+    else audioRef.current.pause();
+    if (isRoomHost && activeRoom?.roomId) {
+      const payload = { currentTrack, isPlaying: willPlay, positionSec: audioRef.current.currentTime || 0 };
+      if (wsRef.current?.readyState === 1) {
+        wsRef.current.send(JSON.stringify({ type: "sync_state", ...payload }));
+      } else {
+        fetch(`/api/broadcast/rooms/${encodeURIComponent(activeRoom.roomId)}/sync`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+        }).catch(() => {});
+      }
+    }
+  };
+
+  const playNext = useCallback((auto = false) => {
+    if (!queue.length) return;
+    if (auto && repeat === "one" && audioRef.current) { audioRef.current.currentTime = 0; audioRef.current.play().catch(() => {}); return; }
+    let next = queueIdx + 1;
+    if (shuffle && queue.length > 1) next = Math.floor(Math.random() * queue.length);
+    else if (next >= queue.length) { if (repeat === "all") next = 0; else return; }
+    playTrack(queue[next], queue, next);
+  }, [queue, queueIdx, repeat, shuffle, playTrack]);
+
+  const playPrev = () => {
+    if (audioRef.current && audioRef.current.currentTime > 4) { audioRef.current.currentTime = 0; return; }
+    if (!queue.length) return;
+    const prev = queueIdx > 0 ? queueIdx - 1 : queue.length - 1;
+    playTrack(queue[prev], queue, prev);
+  };
+
+  const toggleFav = (tr) => {
+    const key = tr.videoId || `${tr.source}_${tr.title}_${tr.artist}`;
+    setFavorites((prev) => {
+      const exists = prev.some((x) => (x.videoId || `${x.source}_${x.title}_${x.artist}`) === key);
+      if (exists) return prev.filter((x) => (x.videoId || `${x.source}_${x.title}_${x.artist}`) !== key);
+      sendMlFeedback(tr, "favorite");
+      return [tr, ...prev];
+    });
+  };
+  const isFav = (tr) => favorites.some((x) => (x.videoId || `${x.source}_${x.title}_${x.artist}`) === (tr?.videoId || `${tr?.source}_${tr?.title}_${tr?.artist}`));
+
+  const togglePin = (item) => {
+    setPinnedItems((prev) => prev.some((p) => p.id === item.id) ? prev.filter((p) => p.id !== item.id) : [item, ...prev.slice(0, 7)]);
+  };
+
+  const onTimeUpdate = () => {
+    if (!audioRef.current) return;
+    const cur = audioRef.current.currentTime || 0;
+    const dur = audioRef.current.duration || currentTrack?.durationSec || 0;
+    setCurTime(cur);
+    setDuration(dur);
+    if ("mediaSession" in navigator && Number.isFinite(dur) && dur > 0) {
+      try {
+        navigator.mediaSession.setPositionState({ duration: dur, playbackRate: audioRef.current.playbackRate || 1, position: Math.min(cur, dur) });
+      } catch {}
+    }
+    if (dur > 20 && cur / dur >= 0.7 && !completedLoggedRef.current && currentTrack) {
+      completedLoggedRef.current = true;
+      sendMlFeedback(currentTrack, "complete");
+    }
+    if (sbEnabled && sponsorSegs.length) {
+      for (const seg of sponsorSegs) {
+        if (cur >= seg.start && cur < seg.end - 0.5 && lastSkippedUuidRef.current !== seg.uuid) {
+          lastSkippedUuidRef.current = seg.uuid;
+          audioRef.current.currentTime = seg.end;
+          break;
+        }
+      }
+    }
+  };
+
+  const runSearch = async (q, prov = searchProvider) => {
+    if (!q.trim()) return;
+    navigateTo("search");
+    setDrilldown(null);
+    const needYtm = prov === "all" || prov === "ytm";
+    const needSon = prov === "all" || prov === "apple" || prov === "deezer" || prov === "saavn";
+    const [ytm, son] = await Promise.all([
+      needYtm ? fetch(`/api/search?q=${encodeURIComponent(q)}`).then((r) => r.json()).catch(() => ({})) : {},
+      needSon ? fetch(`/api/sonora/search?q=${encodeURIComponent(q)}`).then((r) => r.json()).catch(() => ({})) : {},
+    ]);
+    setSearchData({ ytm, son, query: q });
+  };
+
+  const playSmartMix = async () => {
+    const qs = new URLSearchParams({ mood: filterMood, artist: filterArtist, genre: filterGenre });
+    const res = await fetch(`/api/ml/smart-mix?${qs}`);
+    if (res.ok) {
+      const d = await res.json();
+      if (d.tracks?.length) playTrack(d.tracks[0], d.tracks, 0);
+    }
+  };
+
+  const openAlbum = async (browseId) => {
+    const d = await (await fetch(`/api/album/${encodeURIComponent(browseId)}`)).json();
+    setSavedAlbums((prev) => prev.some((a) => a.browseId === browseId) ? prev : [{ browseId, title: d.title, artist: d.artist, thumbnail: d.thumbnail }, ...prev.slice(0, 19)]);
+    setDrilldown({ title: d.title, sub: d.artist, thumb: d.thumbnail, tracks: d.tracks || [] });
+    navigateTo("search");
+  };
+
+  const loadArtistPreview = async (artistName) => {
+    setArtistPreview({ name: artistName, tracks: [] });
+    const res = await fetch(`/api/search?q=${encodeURIComponent(artistName)}&filter=songs`);
+    if (res.ok) setArtistPreview({ name: artistName, tracks: (await res.json()).tracks || [] });
+  };
+
+  const drawEq = useCallback(() => {
+    const c = eqCanvasRef.current;
+    if (!c || !dspRef.current) return;
+    const ctx = c.getContext("2d");
+    const w = c.width, h = c.height;
+    ctx.clearRect(0, 0, w, h);
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#fa243c";
+    const border = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#666";
+    ctx.strokeStyle = border; ctx.lineWidth = 1;
+    [0.2, 0.5, 0.8].forEach((f) => { ctx.beginPath(); ctx.moveTo(0, h * f); ctx.lineTo(w, h * f); ctx.stroke(); });
+    const padX = 34, stepX = (w - padX * 2) / 9;
+    const pts = dspRef.current.state.gains.map((db, idx) => ({ x: padX + idx * stepX, y: h / 2 - (db / 15) * (h * 0.4) }));
+    ctx.strokeStyle = accent; ctx.lineWidth = 3; ctx.beginPath();
+    pts.forEach((p, i) => {
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else { const prev = pts[i - 1]; ctx.bezierCurveTo((prev.x + p.x) / 2, prev.y, (prev.x + p.x) / 2, p.y, p.x, p.y); }
+    });
+    ctx.stroke();
+    pts.forEach((p) => { ctx.fillStyle = accent; ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, Math.PI * 2); ctx.fill(); });
+  }, []);
+
+  useEffect(() => { if (view === "dsp") drawEq(); }, [view, theme, drawEq]);
+
+  const plainLines = !lyrics.synced && lyrics.plain
+    ? lyrics.plain.split("\n").map((t) => t.trim()).filter(Boolean)
+    : [];
+
+  useEffect(() => {
+    localStorage.setItem("simppod_trans_lang", transLang);
+    const srcLines = lyrics.synced && lyrics.lines?.length
+      ? lyrics.lines.map((ln) => ln.text)
+      : plainLines;
+    if (transLang === "off" || !srcLines.length) {
+      setTranslatedLines([]);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/lyrics/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lines: srcLines, targetLang: transLang }),
+    })
+      .then((r) => r.json())
+      .then((d) => { if (!cancelled) setTranslatedLines(d.translations || []); })
+      .catch(() => { if (!cancelled) setTranslatedLines([]); });
+    return () => { cancelled = true; };
+  }, [transLang, lyrics, currentTrack?.videoId]);
+
+  const adjustedTime = curTime + lyricOffset;
+  const activeLyricIdx = lyrics.synced && lyrics.lines?.length
+    ? lyrics.lines.reduce((acc, ln, i) => (adjustedTime >= ln.time ? i : acc), -1)
+    : plainLines.length && duration > 0
+    ? Math.min(plainLines.length - 1, Math.floor((Math.max(0, adjustedTime) / duration) * plainLines.length))
+    : -1;
+
+  // Media Session API for Lock-Screen, Notification Shade & Background Playback on All Devices
+  useEffect(() => {
+    if (!("mediaSession" in navigator) || !currentTrack) return;
+    const art = currentTrack.thumbnail || "";
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: currentTrack.title || "SimpPod",
+        artist: currentTrack.artist || "Unknown Artist",
+        album: currentTrack.album || "SimpPod",
+        artwork: art ? [{ src: art, sizes: "512x512", type: "image/jpeg" }] : [],
+      });
+      navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+      navigator.mediaSession.setActionHandler("play", () => { dspRef.current?.ensureGraph(); audioRef.current?.play().catch(() => {}); });
+      navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
+      navigator.mediaSession.setActionHandler("previoustrack", () => playPrev());
+      navigator.mediaSession.setActionHandler("nexttrack", () => playNext(false));
+      navigator.mediaSession.setActionHandler("seekto", (d) => { if (audioRef.current && d.seekTime != null) audioRef.current.currentTime = d.seekTime; });
+      navigator.mediaSession.setActionHandler("seekbackward", () => { if (audioRef.current) audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 10); });
+      navigator.mediaSession.setActionHandler("seekforward", () => { if (audioRef.current) audioRef.current.currentTime += 10; });
+    } catch {}
+  }, [currentTrack, isPlaying, playNext]);
+
+  // Listener sync: follow Broadcast room track, play/pause, and timestamp
+  useEffect(() => {
+    if (!activeRoom || isRoomHost || !activeRoom.currentTrack) return;
+    const rTrack = activeRoom.currentTrack;
+    const sameTrack = currentTrack?.videoId && rTrack.videoId && currentTrack.videoId === rTrack.videoId;
+    if (!sameTrack) {
+      syncingRemoteRef.current = true;
+      playTrack(rTrack, activeRoom.queue?.length ? activeRoom.queue : [rTrack], 0).finally(() => {
+        setTimeout(() => {
+          if (audioRef.current && activeRoom.positionSec > 1) audioRef.current.currentTime = activeRoom.positionSec;
+          if (!activeRoom.isPlaying) audioRef.current?.pause();
+          syncingRemoteRef.current = false;
+        }, 450);
+      });
+    } else if (audioRef.current) {
+      if (activeRoom.isPlaying && audioRef.current.paused) audioRef.current.play().catch(() => {});
+      else if (!activeRoom.isPlaying && !audioRef.current.paused) audioRef.current.pause();
+      if (Math.abs((audioRef.current.currentTime || 0) - (activeRoom.positionSec || 0)) > 2.2) {
+        audioRef.current.currentTime = activeRoom.positionSec || 0;
+      }
+    }
+  }, [activeRoom?.currentTrack?.videoId, activeRoom?.isPlaying, activeRoom?.positionSec, isRoomHost]);
+
+  // Periodic HTTP fallback polling when WebSocket is disconnected on mobile/restrictive networks
+  useEffect(() => {
+    if (!activeRoom?.roomId) return;
+    const timer = setInterval(async () => {
+      if (wsRef.current?.readyState === 1) return;
+      try {
+        const r = await fetch(`/api/broadcast/rooms/${encodeURIComponent(activeRoom.roomId)}`);
+        if (r.ok) setActiveRoom((await r.json()).room);
+      } catch {}
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [activeRoom?.roomId]);
+
+  const activeVerseText = lyrics.synced && activeLyricIdx >= 0
+    ? lyrics.lines[activeLyricIdx]?.text
+    : plainLines.length && activeLyricIdx >= 0
+    ? plainLines[activeLyricIdx]
+    : "";
+
+  // Auto-scroll active verse smoothly inside the lyrics container only
+  useEffect(() => {
+    if (showFull && lyricsBoxRef.current && activeLyricElRef.current) {
+      const box = lyricsBoxRef.current;
+      const el = activeLyricElRef.current;
+      const targetTop = Math.max(0, el.offsetTop - box.clientHeight * 0.42 + el.clientHeight / 2);
+      box.scrollTo({ top: targetTop, behavior: "smooth" });
+    }
+  }, [activeLyricIdx, showFull]);
+
+  const TrackRow = (tr, list, idx) => html`
+    <div key=${tr.videoId || tr.itunesId || tr.deezerId || idx} class=${`am-track-row ${currentTrack?.videoId && currentTrack.videoId === tr.videoId ? "playing" : ""}`}>
+      <img class="am-track-art" src=${tr.thumbnail || FALLBACK_ART} alt="" onClick=${() => playTrack(tr, list, idx)} />
+      <div class="am-track-info" onClick=${() => playTrack(tr, list, idx)}>
+        <div class="am-track-name"><span>${tr.title}</span></div>
+        <div class="am-track-sub">${tr.artist}${tr.album ? ` · ${tr.album}` : ""}</div>
+      </div>
+      <div class="am-track-acts">
+        <span class="mono" style=${{ fontSize: "11px", color: "var(--text-secondary)" }}>${tr.duration || fmtTime(tr.durationSec || 0)}</span>
+        ${tr.source !== "local" && html`
+          <button
+            class="am-icon-btn"
+            style=${{ color: isDownloaded(tr) ? "var(--accent)" : undefined }}
+            onClick=${() => isDownloaded(tr) ? removeOfflineTrack(tr.videoId) : downloadTrackOffline(tr)}
+            title=${isDownloaded(tr) ? "Saved offline (click to remove)" : "Download for offline"}
+          >
+            <span style=${{ width: "15px", height: "15px", display: "grid", placeItems: "center" }}>
+              ${downloadingKeys[offlineKey(tr)] ? "…" : isDownloaded(tr) ? Icon.check : Icon.download}
+            </span>
+          </button>
+        `}
+        <button class="am-icon-btn" onClick=${() => setQueue((q) => [...q, tr])} title="Add to Queue">+</button>
+        <button class="am-icon-btn" onClick=${() => setAddPlTrack(tr)} title="Save to Playlist">≡</button>
+        <${PulseHeart}
+          liked=${isFav(tr)}
+          showCount=${false}
+          size=${15}
+          pillColor="transparent"
+          idleColor="var(--text-secondary)"
+          likedColor="var(--accent)"
+          onChange=${() => toggleFav(tr)}
+          label="Favorite"
+        />
+      </div>
+    </div>
+  `;
+
+  return html`
+    <${ClickSpark} sparkColor=${adaptivePalette[0]} sparkCount=${7} sparkRadius=${18} sparkSize=${10}>
+      <audio
+        ref=${audioRef}
+        crossOrigin="anonymous"
+        preload="auto"
+        onPlay=${() => setIsPlaying(true)}
+        onPause=${() => setIsPlaying(false)}
+        onEnded=${() => playNext(true)}
+        onTimeUpdate=${onTimeUpdate}
+      />
+
+      <!-- Live Animated Mesh, React Bits Shaders & Video Backdrop -->
+      <div class="mesh-backdrop" aria-hidden="true">
+        ${activeCustomTheme?.mediaUrl && (
+          activeCustomTheme.mediaType === "video"
+            ? html`<video class=${`custom-theme-bg ${activeCustomTheme.lightText === false ? "is-light" : ""}`} src=${activeCustomTheme.mediaUrl} autoplay muted loop playsInline />`
+            : html`<img class=${`custom-theme-bg ${activeCustomTheme.lightText === false ? "is-light" : ""}`} src=${activeCustomTheme.mediaUrl} alt="" />`
+        )}
+        <video ref=${goldfishVidRef} class="theme-video-bg theme-video-goldfish" src="/videos/theme-goldfish.mp4" muted loop playsInline preload="auto" />
+        <video ref=${verdantVidRef} class="theme-video-bg theme-video-verdant" src="/videos/theme-verdant.mp4" muted loop playsInline preload="auto" />
+        <div class="theme-video-scrim"></div>
+        <div ref=${adaptiveBgRef} class="adaptive-art-bg" style=${{ backgroundImage: currentTrack?.thumbnail ? `url('${currentTrack.thumbnail}')` : "none" }}></div>
+        ${(theme === "adaptive" || activeCustomTheme?.shader === "aurora") && html`
+          <${Aurora}
+            colorStops=${[activeCustomTheme?.accent || adaptivePalette[0], adaptivePalette[1], adaptivePalette[2] || "#38bdf8"]}
+            amplitude=${0.95}
+            blend=${0.62}
+            height=${0.55}
+            glow=${0.7}
+            layers=${2}
+            speed=${0.85}
+            opacity=${0.82}
+            beatSignalRef=${beatSignalRef}
+          />
+        `}
+        ${(theme === "ascii" || activeCustomTheme?.shader === "ascii") && html`
+          <${GradientASCII}
+            colors=${[activeCustomTheme?.accent || adaptivePalette[0], "#f6f8ff", adaptivePalette[1], "#38bdf8"]}
+            shape="horizon"
+            characters=" .:-=+*#%@"
+            cellSize=${16}
+            density=${0.84}
+            glyphOpacity=${0.86}
+            glow=${0.28}
+            flicker=${0.22}
+            flow=${0.55}
+            speed=${0.9}
+            gradientOpacity=${0.78}
+            coverUrl=${currentTrack?.thumbnail || ""}
+            beatSignalRef=${beatSignalRef}
+          />
+        `}
+        ${(theme === "rays" || activeCustomTheme?.shader === "rays") && html`
+          <${LightRays}
+            raysOrigin="top-center"
+            raysColor=${activeCustomTheme?.accent || adaptivePalette[0]}
+            raysSpeed=${1.0}
+            lightSpread=${0.62}
+            rayLength=${2.8}
+            rayDensity=${1.15}
+            glow=${0.7}
+            haze=${0.32}
+            pulsating=${true}
+            followMouse=${true}
+            mouseInfluence=${0.14}
+            beatSignalRef=${beatSignalRef}
+          />
+        `}
+        <div ref=${ambientRef} class="ambient-lighting"></div>
+        <div ref=${orb1Ref} class="mesh-orb mesh-orb-1"></div>
+        <div ref=${orb2Ref} class="mesh-orb mesh-orb-2"></div>
+        <div ref=${orb3Ref} class="mesh-orb mesh-orb-3"></div>
+      </div>
+
+      <div class="am-shell" style=${{ gridTemplateColumns: sidebarOpen ? "var(--sidebar-w) 1fr" : "1fr" }}>
+        <!-- Minimal Left Sidebar (matches Sonora screenshot) -->
+        ${sidebarOpen && html`
+          <aside class="am-sidebar">
+            <div class="am-sidebar-top">
+              <div class="am-history-btns">
+                <button class="am-subtle-icon" onClick=${() => setSidebarOpen(false)} title="Toggle Sidebar">${Icon.sidebar}</button>
+                <button class="am-subtle-icon" onClick=${goBack} disabled=${histIdx === 0} title="Back">${Icon.back}</button>
+                <button class="am-subtle-icon" onClick=${goFwd} disabled=${histIdx >= viewHistory.length - 1} title="Forward">${Icon.fwd}</button>
+                <button class="am-subtle-icon" onClick=${loadHomeAndMl} title="Refresh">${Icon.refresh}</button>
+              </div>
+            </div>
+
+            <div class="am-nav-list">
+              <button class=${`am-nav-item ${view === "home" ? "active" : ""}`} onClick=${() => navigateTo("home")}>${Icon.home}<span>${t.home}</span></button>
+              <button class=${`am-nav-item ${view === "search" ? "active" : ""}`} onClick=${() => navigateTo("search")}>${Icon.search}<span>${t.search}</span></button>
+              <button class=${`am-nav-item ${view === "recents" ? "active" : ""}`} onClick=${() => { navigateTo("recents"); fetch("/api/replay-mix").then((r) => r.json()).then((d) => setReplayMix(d.tracks || [])); }}>${Icon.recents}<span>${t.recents}</span></button>
+              <button class=${`am-nav-item ${view === "broadcast" ? "active" : ""}`} onClick=${() => { navigateTo("broadcast"); fetchBroadcastRooms(); }}>${Icon.broadcast}<span>Broadcast</span></button>
+            </div>
+
+            <div>
+              <div class="am-nav-label">${t.library}</div>
+              <div class="am-nav-list">
+                <button class=${`am-nav-item ${view === "songs" ? "active" : ""}`} onClick=${() => navigateTo("songs")}>${Icon.songs}<span>${t.songs}</span></button>
+                <button class=${`am-nav-item ${view === "albums" ? "active" : ""}`} onClick=${() => navigateTo("albums")}>${Icon.albums}<span>${t.albums}</span></button>
+                <button class=${`am-nav-item ${view === "artists" ? "active" : ""}`} onClick=${() => navigateTo("artists")}>${Icon.artists}<span>${t.artists}</span></button>
+                <button class=${`am-nav-item ${view === "playlists" ? "active" : ""}`} onClick=${() => { navigateTo("playlists"); loadSharedPlaylists(); }}>${Icon.playlists}<span>${t.playlists}</span></button>
+              </div>
+            </div>
+
+            <div class="am-pinned-box">
+              <button class="am-nav-item" style=${{ padding: "4px 8px", fontSize: "11.5px", color: "var(--text-tertiary)" }} onClick=${() => setPinnedOpen((p) => !p)}>
+                <span>${pinnedOpen ? "⌄" : "›"} ${t.pinned}</span>
+              </button>
+              ${pinnedOpen && (pinnedItems.length
+                ? html`<div class="am-nav-list">${pinnedItems.map((p) => html`
+                    <button key=${p.id} class="am-nav-item" onClick=${() => p.shareId ? openSharedDetail(p.shareId, true) : playTrack(p)}>${p.title}</button>
+                  `)}</div>`
+                : html`<div class="am-pinned-empty">${Icon.pin}<span>Nothing here</span></div>`)}
+            </div>
+
+            <div class="am-nav-list" style=${{ borderTop: "1px solid var(--border)", paddingTop: "8px" }}>
+              <button class=${`am-nav-item ${view === "dsp" ? "active" : ""}`} onClick=${() => navigateTo("dsp")}>${Icon.eq}<span>Equalizer & ML</span></button>
+              <button class="am-nav-item" onClick=${() => setShowGuide(true)}><span>Welcome Guide</span></button>
+            </div>
+          </aside>
+        `}
+
+        <!-- Main Workspace -->
+        <main ref=${mainRef} class="am-main">
+          <!-- Minimal Top-Right Controls -->
+          <div class="am-top-corner" style=${{ position: "relative" }}>
+            ${!sidebarOpen && html`<button class="am-subtle-icon" style=${{ marginRight: "auto" }} onClick=${() => setSidebarOpen(true)} title="Show Sidebar">${Icon.sidebar}</button>`}
+            <button class="am-btn am-btn-sm" onClick=${() => setThemeMenuOpen((o) => !o)} title="Appearance & Region">
+              ${allThemes.find((t) => t.id === theme)?.label || "Rays"}
+            </button>
+            <${StarBorder}
+              onClick=${playSmartMix}
+              radius=${999}
+              thickness=${1.5}
+              color=${adaptivePalette[0]}
+              backgroundColor="var(--accent)"
+              textColor="#ffffff"
+              borderColor="rgba(255,255,255,0.22)"
+              speed={0.5}
+              hover="lap"
+            >
+              <${ShinyText} text=${t.smartMix} color="#ffffff" shineColor="#ffd6dc" speed=${2.4} />
+            </${StarBorder}>
+
+            ${themeMenuOpen && html`
+              <div class="am-modal" style=${{ position: "absolute", top: "38px", right: "0", width: "264px", padding: "14px", zIndex: "60" }}>
+                <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                  <div class="am-nav-label" style=${{ paddingLeft: "2px", marginBottom: "0" }}>Live Themes</div>
+                  <button class="am-btn am-btn-sm" onClick=${() => {
+                    setCustomThemeModal({ name: "", accent: "#fa243c", bgColor: "#09090d", lightText: true, shader: "none", mediaUrl: "", mediaType: "image" });
+                    setThemeMenuOpen(false);
+                  }}>+ Custom</button>
+                </div>
+                <div class="am-theme-grid" style=${{ marginBottom: "10px" }}>
+                  ${allThemes.map((th) => html`
+                    <button key=${th.id} class=${`am-theme-btn ${theme === th.id ? "active" : ""}`} onClick=${() => { setTheme(th.id); setThemeMenuOpen(false); }}>
+                      <span class="am-theme-dot" style=${{ background: th.dot || th.accent || "#fa243c" }}></span>
+                      <span style=${{ flex: "1", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textAlign: "left" }}>${th.label}</span>
+                      ${th.isCustom && html`
+                        <span
+                          title="Delete custom theme"
+                          style=${{ opacity: "0.7", padding: "0 3px" }}
+                          onClick=${(e) => {
+                            e.stopPropagation();
+                            setCustomThemes((prev) => prev.filter((c) => c.id !== th.id));
+                            if (theme === th.id) setTheme("adaptive");
+                          }}
+                        >×</span>
+                      `}
+                    </button>
+                  `)}
+                </div>
+                <div style=${{ display: "flex", flexDirection: "column", gap: "7px", fontSize: "12px", marginBottom: "10px" }}>
+                  <label style=${{ display: "flex", gap: "8px", alignItems: "center" }}>
+                    <input type="checkbox" checked=${beatPulseOn} onChange=${(e) => { setBeatPulseOn(e.target.checked); localStorage.setItem("simppod_beat_pulse", JSON.stringify(e.target.checked)); }} />
+                    <span>React to music beats</span>
+                  </label>
+                </div>
+                <div style=${{ display: "grid", gridTemplateColumns: "1fr auto", gap: "6px", borderTop: "1px solid var(--border)", paddingTop: "10px" }}>
+                  <select class="am-btn am-btn-sm" value=${region} onChange=${(e) => { const cc = e.target.value; setRegion(cc); localStorage.setItem("simppod_region", cc); loadHomeAndMl(cc); }} title="Region">
+                    ${REGIONS.map((r) => html`<option key=${r.code} value=${r.code}>${r.label}</option>`)}
+                  </select>
+                  <select class="am-btn am-btn-sm" value=${lang} onChange=${(e) => { const l = e.target.value; setLang(l); localStorage.setItem("simppod_lang", l); }} title="Language">
+                    <option value="en">EN</option>
+                    <option value="ja">日本語</option>
+                    <option value="hi">हिन्दी</option>
+                    <option value="es">ES</option>
+                  </select>
+                </div>
+                <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", marginTop: "8px", fontSize: "11px", color: "var(--text-secondary)" }}>
+                  <span>v${appVersion}</span>
+                  <button class="am-btn am-btn-sm" onClick=${async () => {
+                    const r = await fetch("/api/app/update-check");
+                    const d = await r.json();
+                    if (d.updateAvailable && d.releaseUrl) {
+                      showToast(`Update v${d.latestVersion} available`);
+                      window.open(d.releaseUrl, "_blank");
+                    } else {
+                      showToast(d.configured ? `Up to date (v${d.currentVersion})` : `v${d.currentVersion} · Push tag to GitHub for releases`);
+                    }
+                  }}>Check Updates</button>
+                </div>
+              </div>
+            `}
+          </div>
+
+          <!-- HOME (Minimal layout: Quick picks + Horizontal Shelves) -->
+          ${view === "home" && html`
+            <div>
+              <div class="am-shelf-head" style=${{ marginTop: "4px" }}>
+                <h2 class="am-shelf-title">${t.quickPicks}</h2>
+                <div class="chips-row">
+                  ${(filterMood !== "auto" || filterGenre || filterArtist) && html`
+                    <button class="am-chip active" onClick=${() => { setFilterMood("auto"); setFilterGenre(""); setFilterArtist(""); }}>
+                      ${[filterMood !== "auto" ? filterMood : "", filterGenre, filterArtist].filter(Boolean).join(" · ")} ✕
+                    </button>
+                  `}
+                  <button class=${`am-chip ${filtersOpen ? "active" : ""}`} onClick=${() => setFiltersOpen((f) => !f)}>
+                    Filter ${filtersOpen ? "▴" : "▾"}
+                  </button>
+                </div>
+              </div>
+
+              ${filtersOpen && html`
+                <div style=${{ marginBottom: "14px", display: "flex", flexDirection: "column", gap: "8px", padding: "10px 12px", borderRadius: "12px", background: "var(--surface)", border: "1px solid var(--border)" }}>
+                  <div style=${{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+                    <${JellyRadio}
+                      size="sm"
+                      items=${(mlProfile.availableMoods || ["auto", "chill", "focus", "energy"]).map((m) => ({ value: m, label: m === "auto" ? "Auto" : m }))}
+                      value=${filterMood}
+                      onChange=${(val) => setFilterMood(val)}
+                      ariaLabel="Mood Filter"
+                    />
+                    <button class="am-chip" onClick=${() => setShowGuide(true)}>Edit Taste</button>
+                  </div>
+                  ${mlProfile.favGenres?.length ? html`
+                    <${JellyRadio}
+                      size="sm"
+                      items=${[{ value: "", label: "All Genres" }, ...mlProfile.favGenres.map((g) => ({ value: g, label: g }))]}
+                      value=${filterGenre}
+                      onChange=${(val) => setFilterGenre(val)}
+                      ariaLabel="Genre Filter"
+                    />
+                  ` : null}
+                  ${mlProfile.favArtists?.length ? html`
+                    <${JellyRadio}
+                      size="sm"
+                      items=${[{ value: "", label: "All Artists" }, ...mlProfile.favArtists.map((a) => ({ value: a, label: a }))]}
+                      value=${filterArtist}
+                      onChange=${(val) => setFilterArtist(val)}
+                      ariaLabel="Artist Filter"
+                    />
+                  ` : null}
+                </div>
+              `}
+
+              ${filterLoading ? html`
+                <div class="am-empty-picks">Updating recommendations for your filter...</div>
+              ` : rankedCharts.length ? html`
+                <div class="am-hscroll" style=${{ marginBottom: "8px" }}>
+                  ${rankedCharts.slice(0, 14).map((tr, i) => html`
+                    <button key=${tr.videoId || i} class="am-card" onClick=${() => playTrack(tr, rankedCharts, i)}>
+                      <div class="am-cover-box"><img src=${tr.thumbnail || FALLBACK_ART} alt="" loading="lazy" /><span class="am-card-play">▶</span></div>
+                      <div class="am-card-title">${tr.title}</div>
+                      <div class="am-card-sub">${tr.artist}</div>
+                    </button>
+                  `)}
+                </div>
+              ` : html`<div class="am-empty-picks">No matches yet — try another filter or Play Smart Mix.</div>`}
+
+              ${filteredAlbums.length > 0 && html`
+                <${ShelfRow}
+                  title=${`Albums for ${[filterArtist, filterGenre, filterMood !== "auto" ? filterMood : ""].filter(Boolean).join(" · ")}`}
+                  items=${filteredAlbums.map((a) => ({ ...a, kind: "album" }))}
+                  onItemClick=${(al) => openAlbum(al.browseId)}
+                />
+              `}
+
+              ${(filterMood === "auto" && !filterGenre && !filterArtist) && html`
+                <div>
+                  ${sonoraCharts.length > 0 && html`
+                    <${ShelfRow}
+                      title=${t.topHits}
+                      items=${sonoraCharts}
+                      onItemClick=${(tr, i) => playTrack(tr, sonoraCharts, i)}
+                    />
+                  `}
+
+                  ${(homeData.shelves || []).map((shelf) => html`
+                    <${ShelfRow}
+                      key=${shelf.title}
+                      title=${shelf.title}
+                      items=${shelf.items}
+                      onItemClick=${async (item) => {
+                        if (item.kind === "track") playTrack(item);
+                        else if (item.kind === "album") openAlbum(item.browseId);
+                        else {
+                          const pl = await (await fetch(`/api/yt-playlist/${encodeURIComponent(item.playlistId || item.browseId)}`)).json();
+                          setDrilldown({ title: pl.title, sub: pl.author, thumb: pl.thumbnail, tracks: pl.tracks || [] });
+                          navigateTo("search");
+                        }
+                      }}
+                    />
+                  `)}
+                </div>
+              `}
+            </div>
+          `}
+
+          <!-- SEARCH / BROWSE (exact match to screenshot 1: top search bar + Search btn + 4-col Browse tiles) -->
+          ${view === "search" && html`
+            <div>
+              <div class="am-top-search" style=${{ maxWidth: "100%", marginBottom: "20px" }}>
+                <form class="am-search-input-wrap" onSubmit=${(e) => { e.preventDefault(); runSearch(searchQuery); }}>
+                  <span style=${{ color: "var(--text-tertiary)", display: "grid", width: "14px" }}>${Icon.search}</span>
+                  <input
+                    type="search"
+                    placeholder=${t.searchPlaceholder}
+                    value=${searchQuery}
+                    onInput=${(e) => setSearchQuery(e.target.value)}
+                  />
+                </form>
+                <button class="am-btn am-btn-sm" onClick=${() => runSearch(searchQuery)}>Search</button>
+              </div>
+              ${drilldown && html`
+                <div class="am-banner" style=${{ flexDirection: "column", alignItems: "stretch" }}>
+                  <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                    <div style=${{ display: "flex", gap: "12px", alignItems: "center" }}>
+                      <img src=${drilldown.thumb || FALLBACK_ART} style=${{ width: "60px", height: "60px", borderRadius: "8px", objectFit: "cover" }} />
+                      <div><strong style=${{ fontSize: "17px" }}>${drilldown.title}</strong><div class="am-section-sub">${drilldown.sub}</div></div>
+                    </div>
+                    <div style=${{ display: "flex", gap: "8px" }}>
+                      <button class="am-btn am-btn-accent am-btn-sm" onClick=${() => drilldown.tracks?.length && playTrack(drilldown.tracks[0], drilldown.tracks, 0)}>Play All</button>
+                      <button class="am-btn am-btn-sm" onClick=${() => setShareModal({ title: drilldown.title || "Shared Mix", tracks: drilldown.tracks || [] })}>Share</button>
+                      <button class="am-btn am-btn-sm" onClick=${() => setDrilldown(null)}>Close</button>
+                    </div>
+                  </div>
+                  <div class="am-tracks">${(drilldown.tracks || []).map((tr, i) => TrackRow(tr, drilldown.tracks, i))}</div>
+                </div>
+              `}
+
+              ${searchData ? html`
+                <div>
+                  <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", flexWrap: "wrap", gap: "8px" }}>
+                    <${JellyRadio}
+                      size="sm"
+                      items=${[
+                        { value: "all", label: "All" },
+                        { value: "ytm", label: "YouTube Music" },
+                        { value: "saavn", label: "JioSaavn" },
+                        { value: "apple", label: "Apple Catalog" },
+                        { value: "deezer", label: "Deezer" },
+                      ]}
+                      value=${searchProvider}
+                      onChange=${(id) => { setSearchProvider(id); runSearch(searchQuery, id); }}
+                      ariaLabel="Search Provider"
+                    />
+                    <button class="am-btn am-btn-sm" onClick=${() => setSearchData(null)}>Back to Browse</button>
+                  </div>
+                  ${searchData.ytm?.tracks?.length ? html`<div class="am-section-head"><h2 class="am-section-title">Songs & Videos</h2></div><div class="am-tracks">${searchData.ytm.tracks.slice(0, 14).map((tr, i) => TrackRow(tr, searchData.ytm.tracks, i))}</div>` : null}
+                  ${(searchProvider === "all" || searchProvider === "saavn") && searchData.son?.saavn?.length ? html`<div class="am-section-head"><h2 class="am-section-title">JioSaavn Catalog</h2></div><div class="am-tracks">${searchData.son.saavn.slice(0, 10).map((tr, i) => TrackRow(tr, searchData.son.saavn, i))}</div>` : null}
+                  ${(searchProvider === "all" || searchProvider === "apple") && searchData.son?.apple?.length ? html`<div class="am-section-head"><h2 class="am-section-title">Apple Catalog</h2></div><div class="am-tracks">${searchData.son.apple.slice(0, 10).map((tr, i) => TrackRow(tr, searchData.son.apple, i))}</div>` : null}
+                  ${(searchProvider === "all" || searchProvider === "deezer") && searchData.son?.deezer?.tracks?.length ? html`<div class="am-section-head"><h2 class="am-section-title">Deezer</h2></div><div class="am-tracks">${searchData.son.deezer.tracks.slice(0, 10).map((tr, i) => TrackRow(tr, searchData.son.deezer.tracks, i))}</div>` : null}
+                  ${searchData.ytm?.albums?.length ? html`
+                    <div class="am-section-head"><h2 class="am-section-title">Albums</h2></div>
+                    <div class="am-grid">${searchData.ytm.albums.slice(0, 10).map((al) => html`
+                      <button key=${al.browseId} class="am-card" onClick=${() => openAlbum(al.browseId)}>
+                        <div class="am-cover-box"><img src=${al.thumbnail || FALLBACK_ART} alt="" /></div>
+                        <div class="am-card-title">${al.title}</div>
+                        <div class="am-card-sub">${al.artist}</div>
+                      </button>
+                    `)}</div>
+                  ` : null}
+                </div>
+              ` : html`
+                <div>
+                  <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+                    <div style=${{ fontSize: "13px", fontWeight: "600", color: "var(--text-secondary)" }}>Browse</div>
+                    ${moodLoading && html`<span class="mono" style=${{ fontSize: "11px", color: "var(--accent)" }}>Loading ${moodLoading}...</span>`}
+                  </div>
+                  <div class="browse-tile-grid">
+                    ${(homeData.moods || []).map((m) => html`
+                      <button
+                        key=${m.title}
+                        class=${`browse-tile ${moodPlaylists?.title === m.title ? "active" : ""}`}
+                        onClick=${async () => {
+                          setMoodLoading(m.title);
+                          try {
+                            const r = await fetch(`/api/moods?params=${encodeURIComponent(m.params || "")}&title=${encodeURIComponent(m.title || "")}`);
+                            if (!r.ok) throw new Error("Failed to load category");
+                            const d = await r.json();
+                            setMoodPlaylists({ title: m.title, items: d.items || [], tracks: d.tracks || [] });
+                            setTimeout(() => moodResultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+                          } catch {
+                            showToast(`Could not load ${m.title}`);
+                          } finally {
+                            setMoodLoading("");
+                          }
+                        }}
+                      >
+                        <span class="browse-tile-thumb">${Icon.songs}</span>
+                        <span>${m.title}</span>
+                      </button>
+                    `)}
+                  </div>
+                  ${moodPlaylists && html`
+                    <div ref=${moodResultsRef} style=${{ marginTop: "22px" }}>
+                      <div class="am-section-head">
+                        <h2 class="am-section-title">${moodPlaylists.title}</h2>
+                        <div style=${{ display: "flex", gap: "8px" }}>
+                          ${moodPlaylists.tracks?.length > 0 && html`
+                            <button class="am-btn am-btn-accent am-btn-sm" onClick=${() => playTrack(moodPlaylists.tracks[0], moodPlaylists.tracks, 0)}>Play All</button>
+                          `}
+                          <button class="am-btn am-btn-sm" onClick=${() => setMoodPlaylists(null)}>Close</button>
+                        </div>
+                      </div>
+                      ${moodPlaylists.tracks?.length > 0 && html`
+                        <div class="am-tracks" style=${{ marginBottom: "18px" }}>
+                          ${moodPlaylists.tracks.slice(0, 10).map((tr, i) => TrackRow(tr, moodPlaylists.tracks, i))}
+                        </div>
+                      `}
+                      ${moodPlaylists.items?.length > 0 ? html`
+                        <div class="am-grid">
+                          ${moodPlaylists.items.map((it) => html`
+                            <button key=${it.playlistId} class="am-card" onClick=${async () => {
+                              try {
+                                const res = await fetch(`/api/yt-playlist/${encodeURIComponent(it.playlistId)}`);
+                                if (!res.ok) throw new Error("Playlist unavailable");
+                                const pl = await res.json();
+                                setDrilldown({ title: pl.title, sub: pl.author, thumb: pl.thumbnail, tracks: pl.tracks || [] });
+                              } catch {
+                                showToast(`Could not open ${it.title}`);
+                              }
+                            }}>
+                              <div class="am-cover-box"><img src=${it.thumbnail || FALLBACK_ART} alt="" /></div>
+                              <div class="am-card-title">${it.title}</div>
+                              <div class="am-card-sub">${it.subtitle}</div>
+                            </button>
+                          `)}
+                        </div>
+                      ` : (!moodPlaylists.tracks?.length && html`<div style=${{ fontSize: "13px", color: "var(--text-secondary)" }}>No tracks found for this filter.</div>`)}
+                    </div>
+                  `}
+                </div>
+              `}
+            </div>
+          `}
+
+          <!-- RECENTS -->
+          ${view === "recents" && html`
+            <div>
+              <div class="am-topbar">
+                <h1 class="am-page-title">Recents</h1>
+                ${replayMix.length > 0 && html`
+                  <button class="am-btn am-btn-sm" onClick=${async () => {
+                    const r = await fetch("/api/history", { method: "DELETE" });
+                    if (r.ok) { setReplayMix([]); showToast("Recents cleared"); }
+                  }}>Clear Recents</button>
+                `}
+              </div>
+              <div class="am-tracks">
+                ${replayMix.length ? replayMix.map((tr, i) => TrackRow(tr, replayMix, i)) : html`<div style=${{ color: "var(--text-secondary)", fontSize: "13px" }}>Songs you play will show up here.</div>`}
+              </div>
+            </div>
+          `}
+
+          <!-- SONGS (Favorites + Local Audio) -->
+          ${view === "songs" && html`
+            <div>
+              <div class="am-topbar">
+                <h1 class="am-page-title">Songs</h1>
+                <label class="am-btn am-btn-sm">
+                  + Import Local Audio
+                  <input type="file" accept="audio/*" multiple hidden onChange=${(e) => {
+                    const added = Array.from(e.target.files || []).map((f) => ({
+                      videoId: `local_${f.name}_${f.size}`, title: f.name.replace(/\.[^.]+$/, ""),
+                      artist: "Local Audio", album: "Device", duration: "", durationSec: 0, thumbnail: "",
+                      source: "local", objectUrl: URL.createObjectURL(f),
+                    }));
+                    if (added.length) { setLocalTracks((prev) => [...prev, ...added]); if (!currentTrack) playTrack(added[0], added, 0); }
+                  }} />
+                </label>
+              </div>
+              <div class="am-section-head">
+                <h2 class="am-section-title">Offline Downloads (${offlineTracks.length} · ${(offlineBytes / (1024 * 1024)).toFixed(1)} MB)</h2>
+                ${offlineTracks.length > 0 && html`
+                  <button class="am-btn am-btn-sm am-btn-accent" onClick=${() => playTrack(offlineTracks[0], offlineTracks, 0)}>Play Offline</button>
+                `}
+              </div>
+              <div class="am-tracks">
+                ${offlineTracks.length
+                  ? offlineTracks.map((tr, i) => TrackRow(tr, offlineTracks, i))
+                  : html`<div style=${{ color: "var(--text-secondary)", fontSize: "13px", padding: "6px 0" }}>Click the download icon on any song to play it offline without internet.</div>`}
+              </div>
+              <div class="am-section-head"><h2 class="am-section-title">Favorites (${favorites.length})</h2></div>
+              <div class="am-tracks">${favorites.map((tr, i) => TrackRow(tr, favorites, i))}</div>
+              ${localTracks.length ? html`<div class="am-section-head"><h2 class="am-section-title">Local Files (${localTracks.length})</h2></div><div class="am-tracks">${localTracks.map((tr, i) => TrackRow(tr, localTracks, i))}</div>` : null}
+            </div>
+          `}
+
+          <!-- ALBUMS -->
+          ${view === "albums" && html`
+            <div>
+              <h1 class="am-page-title" style=${{ marginBottom: "16px" }}>Albums</h1>
+              <div class="am-grid">
+                ${savedAlbums.length
+                  ? savedAlbums.map((al) => html`
+                      <button key=${al.browseId} class="am-card" onClick=${() => openAlbum(al.browseId)}>
+                        <div class="am-cover-box"><img src=${al.thumbnail || FALLBACK_ART} alt="" /></div>
+                        <div class="am-card-title">${al.title}</div>
+                        <div class="am-card-sub">${al.artist}</div>
+                      </button>
+                    `)
+                  : html`<div style=${{ color: "var(--text-secondary)", fontSize: "13px" }}>Open any album from Search to keep it here.</div>`}
+              </div>
+            </div>
+          `}
+
+          <!-- ARTISTS -->
+          ${view === "artists" && html`
+            <div>
+              <div class="am-topbar">
+                <h1 class="am-page-title">Artists</h1>
+                <button class="am-btn am-btn-sm" onClick=${() => setShowGuide(true)}>+ Edit Favorite Artists</button>
+              </div>
+              <div class="chips-row" style=${{ marginBottom: "18px" }}>
+                ${(mlProfile.favArtists || []).map((a) => html`
+                  <button key=${a} class=${`am-chip ${artistPreview?.name === a ? "active" : ""}`} onClick=${() => loadArtistPreview(a)}>${a}</button>
+                `)}
+              </div>
+              ${artistPreview && html`
+                <div>
+                  <div class="am-section-head"><h2 class="am-section-title">${artistPreview.name}</h2></div>
+                  <div class="am-tracks">${artistPreview.tracks.map((tr, i) => TrackRow(tr, artistPreview.tracks, i))}</div>
+                </div>
+              `}
+            </div>
+          `}
+
+          <!-- PLAYLISTS (Open Sharing + Personal) -->
+          ${view === "playlists" && html`
+            <div>
+              <div class="am-topbar">
+                <h1 class="am-page-title">Playlists</h1>
+                <div style=${{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button class="am-btn am-btn-sm" onClick=${() => { const n = prompt("Playlist name:"); if (n?.trim()) setLocalPlaylists((p) => [{ id: `pl_${Date.now()}`, name: n.trim(), tracks: [] }, ...p]); }}>+ New</button>
+                  <button class="am-btn am-btn-sm am-btn-accent" onClick=${() => setSyncModalOpen(true)}>Sync Spotify / YouTube</button>
+                  <button class="am-btn am-btn-sm" onClick=${() => setShareModal({ title: "My Mix", tracks: queue.length ? queue : favorites })}>Share Playlist</button>
+                </div>
+              </div>
+
+              ${syncedPlaylists.length > 0 && html`
+                <div>
+                  <div class="am-section-head">
+                    <h2 class="am-section-title">Synced Spotify & YouTube Playlists</h2>
+                    <span class="am-section-sub">Auto-synced in background</span>
+                  </div>
+                  <div class="am-grid">
+                    ${syncedPlaylists.map((pl) => html`
+                      <div key=${pl.syncId} class="am-card">
+                        <div class="am-cover-box" style=${{ cursor: "pointer" }} onClick=${() => setActivePlaylist({ kind: "synced", data: pl })}>
+                          <img src=${pl.coverUrl || FALLBACK_ART} alt="" />
+                          <span class="am-card-play" onClick=${(e) => { e.stopPropagation(); pl.tracks?.length && playTrack(pl.tracks[0], pl.tracks, 0); }}>▶</span>
+                        </div>
+                        <div class="am-card-title">${pl.title}</div>
+                        <div class="am-card-sub">${pl.provider.toUpperCase()} · ${pl.trackCount} tracks</div>
+                        <div style=${{ display: "flex", gap: "6px", marginTop: "2px" }}>
+                          <button class="am-btn am-btn-sm" onClick=${async () => {
+                            const r = await fetch(`/api/playlists/synced/${encodeURIComponent(pl.syncId)}/refresh`, { method: "POST" });
+                            if (r.ok) { await loadSharedPlaylists(""); showToast("Synced latest tracks"); }
+                          }}>Sync Now</button>
+                          <button class="am-btn am-btn-sm" onClick=${() => setShareModal({ title: pl.title, tracks: pl.tracks })}>Share</button>
+                        </div>
+                      </div>
+                    `)}
+                  </div>
+                </div>
+              `}
+
+              <div class="am-section-head">
+                <h2 class="am-section-title">Open Community Playlists</h2>
+                <input class="am-input" style=${{ maxWidth: "220px", height: "30px" }} placeholder="Filter..." value=${sharedFilter} onInput=${(e) => { setSharedFilter(e.target.value); loadSharedPlaylists(e.target.value); }} />
+              </div>
+              <div class="am-grid">
+                ${sharedPlaylists.map((pl) => html`
+                  <button key=${pl.shareId} class="am-card" onClick=${() => openSharedDetail(pl.shareId, true)}>
+                    <div class="am-cover-box"><img src=${pl.coverUrl || FALLBACK_ART} alt="" /><span class="am-card-play" onClick=${(e) => { e.stopPropagation(); pl.tracks?.length && playTrack(pl.tracks[0], pl.tracks, 0); }}>▶</span></div>
+                    <div class="am-card-title">${pl.title}</div>
+                    <div class="am-card-sub">by ${pl.author} · ${pl.trackCount} tracks</div>
+                  </button>
+                `)}
+              </div>
+
+              <div class="am-section-head"><h2 class="am-section-title">Your Playlists</h2></div>
+              <div class="am-grid">
+                ${localPlaylists.map((pl) => html`
+                  <div key=${pl.id} class="am-card">
+                    <div class="am-cover-box" style=${{ cursor: "pointer" }} onClick=${() => setActivePlaylist({ kind: "local", data: pl })}><img src=${pl.tracks?.[0]?.thumbnail || FALLBACK_ART} alt="" /></div>
+                    <div class="am-card-title">${pl.name}</div>
+                    <div style=${{ display: "flex", gap: "6px" }}>
+                      <button class="am-btn am-btn-sm" onClick=${() => setActivePlaylist({ kind: "local", data: pl })}>Open</button>
+                      <button class="am-btn am-btn-sm am-btn-accent" onClick=${() => setShareModal({ title: pl.name, tracks: pl.tracks })}>Share</button>
+                    </div>
+                  </div>
+                `)}
+              </div>
+
+              ${activePlaylist && html`
+                <div class="am-banner" style=${{ marginTop: "20px", flexDirection: "column", alignItems: "stretch" }}>
+                  <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+                    <div><strong style=${{ fontSize: "17px" }}>${activePlaylist.data.title || activePlaylist.data.name}</strong><div class="am-section-sub">${activePlaylist.data.tracks.length} tracks</div></div>
+                    <div style=${{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      <button class="am-btn am-btn-accent am-btn-sm" onClick=${() => activePlaylist.data.tracks?.length && playTrack(activePlaylist.data.tracks[0], activePlaylist.data.tracks, 0)}>Play All</button>
+                      <button class="am-btn am-btn-sm" onClick=${async () => {
+                        const list = (activePlaylist.data.tracks || []).slice(0, 25);
+                        for (const tr of list) {
+                          if (!isDownloaded(tr)) await downloadTrackOffline(tr);
+                        }
+                      }}>Download All Offline</button>
+                      ${activePlaylist.kind === "shared" ? html`
+                        <button class="am-btn am-btn-sm" onClick=${() => { const u = `${location.origin}/share/${activePlaylist.data.shareId}`; navigator.clipboard?.writeText(u); showToast("Copied open playlist link"); }}>Copy Link</button>
+                        <button class="am-btn am-btn-sm" onClick=${() => { togglePin({ id: activePlaylist.data.shareId, shareId: activePlaylist.data.shareId, title: activePlaylist.data.title }); showToast("Updated Pinned"); }}>Pin</button>
+                        <button class="am-btn am-btn-sm" onClick=${async () => { if (!currentTrack) { showToast("Play a song first"); return; } await fetch(`/api/playlists/shared/${activePlaylist.data.shareId}/append`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(currentTrack) }); openSharedDetail(activePlaylist.data.shareId, false); showToast("Added song to shared playlist"); }}>+ Add Current Song</button>
+                      ` : html`
+                        <button class="am-btn am-btn-sm" onClick=${() => setShareModal({ title: activePlaylist.data.title || activePlaylist.data.name, tracks: activePlaylist.data.tracks || [] })}>Share Playlist</button>
+                      `}
+                    </div>
+                  </div>
+                  <div class="am-tracks">${activePlaylist.data.tracks.map((tr, i) => TrackRow(tr, activePlaylist.data.tracks, i))}</div>
+                </div>
+              `}
+            </div>
+          `}
+
+          <!-- BROADCAST (Simple Listen Together + Live Chat) -->
+          ${view === "broadcast" && html`
+            <div>
+              <div class="am-topbar">
+                <h1 class="am-page-title">Broadcast</h1>
+                <div style=${{ display: "flex", gap: "8px", alignItems: "center" }}>
+                  <input
+                    class="am-input"
+                    style=${{ width: "145px", height: "32px" }}
+                    value=${listenerName}
+                    onInput=${(e) => { setListenerName(e.target.value); localStorage.setItem("simppod_name", e.target.value); }}
+                    placeholder="Your name"
+                  />
+                  ${!activeRoom && html`<button class="am-btn am-btn-sm" onClick=${fetchBroadcastRooms}>Refresh</button>`}
+                </div>
+              </div>
+
+              ${!activeRoom ? html`
+                <div class="bc-grid">
+                  <div class="bc-card">
+                    <strong>Start a Listening Room</strong>
+                    <input
+                      class="am-input"
+                      value=${roomTitleInput}
+                      onInput=${(e) => setRoomTitleInput(e.target.value)}
+                      placeholder="Room name (e.g. Chill Vibes)"
+                    />
+                    <button class="am-btn am-btn-accent" onClick=${async () => {
+                      const r = await fetch("/api/broadcast/rooms", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          title: roomTitleInput.trim() || "Listening Room",
+                          hostName: listenerName || "Host",
+                          currentTrack,
+                          isPlaying,
+                          positionSec: curTime,
+                          queue,
+                        }),
+                      });
+                      if (r.ok) {
+                        const room = (await r.json()).room;
+                        await connectBroadcastRoom(room.roomId, true);
+                        showToast(`Room ${room.roomId} started`);
+                      }
+                    }}>Start Broadcast</button>
+
+                    <div style=${{ borderTop: "1px solid var(--border)", paddingTop: "12px", marginTop: "4px", display: "flex", gap: "8px" }}>
+                      <input
+                        class="am-input"
+                        value=${joinCodeInput}
+                        onInput=${(e) => setJoinCodeInput(e.target.value)}
+                        placeholder="Enter room code (e.g. live-...)"
+                      />
+                      <button class="am-btn" onClick=${() => connectBroadcastRoom(joinCodeInput.trim(), false)}>Join</button>
+                    </div>
+                  </div>
+
+                  <div class="bc-card">
+                    <strong>Live Rooms (${broadcastRooms.length})</strong>
+                    ${broadcastRooms.length ? html`
+                      <div style=${{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                        ${broadcastRooms.map((rm) => html`
+                          <div key=${rm.roomId} class="bc-room-row">
+                            <img src=${rm.currentTrack?.thumbnail || FALLBACK_ART} alt="" style=${{ width: "42px", height: "42px", borderRadius: "8px", objectFit: "cover" }} />
+                            <div style=${{ flex: "1", minWidth: "0" }}>
+                              <div style=${{ fontWeight: "600", fontSize: "13.5px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>${rm.title}</div>
+                              <div style=${{ fontSize: "11.5px", color: "var(--text-secondary)" }}>${rm.hostName} · ${(rm.listeners || []).length} listening · ${rm.roomId}</div>
+                            </div>
+                            <button class="am-btn am-btn-sm am-btn-accent" onClick=${() => connectBroadcastRoom(rm.roomId, false)}>Join</button>
+                            <button class="am-btn am-btn-sm" title="Delete broadcast" onClick=${async () => {
+                              await fetch(`/api/broadcast/rooms/${encodeURIComponent(rm.roomId)}`, { method: "DELETE" });
+                              fetchBroadcastRooms();
+                              showToast("Broadcast deleted");
+                            }}>Delete</button>
+                          </div>
+                        `)}
+                      </div>
+                    ` : html`<div style=${{ fontSize: "13px", color: "var(--text-secondary)", padding: "12px 0" }}>No active rooms right now.</div>`}
+                  </div>
+                </div>
+              ` : html`
+                <div class="bc-grid">
+                  <div class="bc-card">
+                    <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <div>
+                        <div style=${{ display: "flex", alignItems: "center", gap: "8px" }}>
+                          <span class="bc-live-dot"></span>
+                          <strong style=${{ fontSize: "16px" }}>${activeRoom.title}</strong>
+                        </div>
+                        <div class="am-section-sub">Code: <span class="mono">${activeRoom.roomId}</span> · ${(activeRoom.listeners || []).length} listening</div>
+                      </div>
+                      <div style=${{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                        <button class="am-btn am-btn-sm" onClick=${() => {
+                          const base = lanUrls[0] ? lanUrls[0].replace(/\/player$/, "") : location.origin;
+                          navigator.clipboard?.writeText(`${base}/listen/${activeRoom.roomId}`);
+                          showToast("Invite link copied");
+                        }}>Copy Link</button>
+                        <button class="am-btn am-btn-sm" onClick=${leaveBroadcastRoom}>Leave</button>
+                        <button class="am-btn am-btn-sm" style=${{ color: "var(--accent)" }} onClick=${async () => {
+                          const rid = activeRoom.roomId;
+                          await fetch(`/api/broadcast/rooms/${encodeURIComponent(rid)}`, { method: "DELETE" });
+                          leaveBroadcastRoom();
+                          showToast("Broadcast deleted");
+                        }}>Delete</button>
+                      </div>
+                    </div>
+
+                    ${activeRoom.currentTrack ? html`
+                      <div class="bc-room-row">
+                        <img src=${activeRoom.currentTrack.thumbnail || FALLBACK_ART} alt="" style=${{ width: "56px", height: "56px", borderRadius: "10px", objectFit: "cover" }} />
+                        <div style=${{ flex: "1", minWidth: "0" }}>
+                          <div style=${{ fontWeight: "700", fontSize: "14.5px" }}>${activeRoom.currentTrack.title}</div>
+                          <div style=${{ fontSize: "12px", color: "var(--text-secondary)" }}>${activeRoom.currentTrack.artist}</div>
+                          <div class="mono" style=${{ fontSize: "11px", color: "var(--accent)", marginTop: "2px" }}>
+                            ${activeRoom.isPlaying ? "Playing" : "Paused"} · ${fmtTime(activeRoom.positionSec || 0)}
+                          </div>
+                        </div>
+                        ${!isRoomHost && html`
+                          <button class="am-btn am-btn-sm am-btn-accent" onClick=${() => {
+                            dspRef.current?.ensureGraph();
+                            playTrack(activeRoom.currentTrack, activeRoom.queue?.length ? activeRoom.queue : [activeRoom.currentTrack], 0);
+                          }}>Sync</button>
+                        `}
+                      </div>
+                    ` : html`<div style=${{ fontSize: "13px", color: "var(--text-secondary)", padding: "8px 0" }}>
+                      ${isRoomHost ? "Play any song to share it with the room." : "Waiting for host to play a song..."}
+                    </div>`}
+
+                    <div style=${{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      ${(activeRoom.listeners || []).map((l, idx) => html`<span key=${l?.id || idx} class="am-chip">${typeof l === "string" ? l : (l?.name || "Listener")}</span>`)}
+                    </div>
+                  </div>
+
+                  <div class="bc-card">
+                    <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <strong>Chat</strong>
+                      <div style=${{ display: "flex", gap: "4px" }}>
+                        ${["🔥", "❤️", "🎧"].map((em) => html`
+                          <button key=${em} class="am-btn am-btn-sm" onClick=${() => {
+                            wsRef.current?.send(JSON.stringify({ type: "reaction", emoji: em }));
+                          }}>${em}</button>
+                        `)}
+                      </div>
+                    </div>
+
+                    <div ref=${chatBoxRef} class="bc-chat-msgs">
+                      ${(activeRoom.chat || []).length ? (activeRoom.chat || []).map((m, idx) => html`
+                        <div key=${m.id || idx} class=${`bc-msg ${(m.isSystem || m.system) ? "sys" : ""}`}>
+                          ${(m.isSystem || m.system) ? m.text : html`<strong>${m.sender}: </strong><span>${m.text}</span>`}
+                        </div>
+                      `) : html`<div style=${{ fontSize: "12.5px", color: "var(--text-secondary)" }}>No messages yet. Say hi!</div>`}
+                    </div>
+
+                    <form style=${{ display: "flex", gap: "8px" }} onSubmit=${async (e) => {
+                      e.preventDefault();
+                      const txt = chatInput.trim();
+                      if (!txt) return;
+                      setChatInput("");
+                      if (wsRef.current?.readyState === 1) {
+                        wsRef.current.send(JSON.stringify({ type: "chat", text: txt }));
+                      } else {
+                        const r = await fetch(`/api/broadcast/rooms/${encodeURIComponent(activeRoom.roomId)}/chat`, {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ sender: listenerName || "Listener", text: txt }),
+                        });
+                        if (r.ok) {
+                          const msg = (await r.json()).message;
+                          setActiveRoom((prev) => prev ? { ...prev, chat: [...(prev.chat || []), msg] } : prev);
+                        }
+                      }
+                    }}>
+                      <input class="am-input" value=${chatInput} onInput=${(e) => setChatInput(e.target.value)} placeholder="Message..." />
+                      <button class="am-btn am-btn-accent" type="submit">Send</button>
+                    </form>
+                  </div>
+                </div>
+              `}
+            </div>
+          `}
+
+          <!-- EQUALIZER & STUDIO AUDIO DSP -->
+          ${view === "dsp" && html`
+            <div>
+              <div class="am-topbar" style=${{ marginBottom: "16px" }}>
+                <h1 class="am-page-title">Studio Audio DSP</h1>
+                <${JellyRadio}
+                  size="sm"
+                  items=${[
+                    { value: "slowed-reverb", label: "Slowed + Reverb" },
+                    { value: "nightcore", label: "Nightcore" },
+                    { value: "8d-concert", label: "8D Concert" },
+                    { value: "wide-stage", label: "Wide Stage" },
+                    { value: "studio-reset", label: "Reset" },
+                  ]}
+                  value=${activeScene}
+                  onChange=${(id) => {
+                    setActiveScene(id);
+                    dspRef.current?.ensureGraph();
+                    dspRef.current?.applyScene(id);
+                    drawEq();
+                    setDspTick((n) => n + 1);
+                    showToast(`Applied: ${id}`);
+                  }}
+                  ariaLabel="DSP Scenes"
+                />
+              </div>
+
+              <div class="am-banner" style=${{ flexDirection: "column", alignItems: "stretch" }}>
+                <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                  <strong>10-Band Parametric EQ</strong>
+                  <${JellyRadio}
+                    size="sm"
+                    items=${["flat", "bass", "vocal", "treble", "club"].map((p) => ({ value: p, label: p }))}
+                    value=${activeEqPreset}
+                    onChange=${(p) => {
+                      setActiveEqPreset(p);
+                      dspRef.current?.ensureGraph();
+                      dspRef.current?.applyPreset(p);
+                      drawEq();
+                      setDspTick((n) => n + 1);
+                    }}
+                    ariaLabel="EQ Presets"
+                  />
+                </div>
+                <canvas ref=${eqCanvasRef} class="eq-canvas" width="820" height="180"
+                  onPointerDown=${(e) => {
+                    dspRef.current?.ensureGraph();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const x = (e.clientX - rect.left) * (820 / rect.width);
+                    const y = (e.clientY - rect.top) * (180 / rect.height);
+                    const padX = 34, stepX = (820 - padX * 2) / 9;
+                    let best = 0, minD = Infinity;
+                    for (let i = 0; i < 10; i++) { const d = Math.abs(x - (padX + i * stepX)); if (d < minD) { minD = d; best = i; } }
+                    draggingBandRef.current = best;
+                    dspRef.current?.setBandGain(best, (((90 - y) / 72) * 15).toFixed(1));
+                    drawEq();
+                  }}
+                  onPointerMove=${(e) => {
+                    if (e.buttons !== 1 || draggingBandRef.current < 0) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    dspRef.current?.setBandGain(draggingBandRef.current, (((90 - (e.clientY - rect.top) * (180 / rect.height)) / 72) * 15).toFixed(1));
+                    drawEq();
+                  }}
+                  onPointerUp=${() => { draggingBandRef.current = -1; }}
+                />
+                <div class="eq-labels">${EQ_LABELS.map((l) => html`<span key=${l}>${l}</span>`)}</div>
+              </div>
+
+              <!-- Tone + Spatial Effects Grid -->
+              <div style=${{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "14px" }}>
+                <div class="am-banner" style=${{ flexDirection: "column", alignItems: "stretch", marginBottom: "0" }}>
+                  <strong>Tone & Stereo</strong>
+                  <label class="mono" style=${{ fontSize: "11px" }}>Preamp: ${(dspRef.current?.state.preampDb || 0).toFixed(1)} dB
+                    <input type="range" min="-12" max="12" step="0.5" value=${dspRef.current?.state.preampDb || 0} style=${{ width: "100%" }}
+                      onInput=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.preampDb = Number(e.target.value); syncDspUi(); }} />
+                  </label>
+                  <label class="mono" style=${{ fontSize: "11px" }}>Bass Boost: +${(dspRef.current?.state.bassDb || 0).toFixed(1)} dB
+                    <input type="range" min="0" max="15" step="0.5" value=${dspRef.current?.state.bassDb || 0} style=${{ width: "100%" }}
+                      onInput=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.bassDb = Number(e.target.value); syncDspUi(); }} />
+                  </label>
+                  <label class="mono" style=${{ fontSize: "11px" }}>Treble Tone: ${(dspRef.current?.state.trebleDb || 0).toFixed(1)} dB
+                    <input type="range" min="-6" max="12" step="0.5" value=${dspRef.current?.state.trebleDb || 0} style=${{ width: "100%" }}
+                      onInput=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.trebleDb = Number(e.target.value); syncDspUi(); }} />
+                  </label>
+                  <label class="mono" style=${{ fontSize: "11px" }}>Stereo Expand: ${Math.round((dspRef.current?.state.stereoWidth ?? 1.0) * 100)}%
+                    <input type="range" min="0.5" max="1.8" step="0.05" value=${dspRef.current?.state.stereoWidth ?? 1.0} style=${{ width: "100%" }}
+                      onInput=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.stereoWidth = Number(e.target.value); syncDspUi(); }} />
+                  </label>
+                </div>
+
+                <div class="am-banner" style=${{ flexDirection: "column", alignItems: "stretch", marginBottom: "0" }}>
+                  <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <strong>Reverb & Delay</strong>
+                    <label style=${{ fontSize: "12px", display: "flex", gap: "6px", alignItems: "center" }}>
+                      <input type="checkbox" checked=${Boolean(dspRef.current?.state.reverbEnabled)}
+                        onChange=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.reverbEnabled = e.target.checked; syncDspUi(); }} />
+                      Reverb
+                    </label>
+                  </div>
+                  <select class="am-input" value=${dspRef.current?.state.reverbRoom || "hall"}
+                    onChange=${(e) => { dspRef.current?.ensureGraph(); dspRef.current?.setReverbRoom(e.target.value); syncDspUi(); }}>
+                    <option value="studio">Warm Studio</option>
+                    <option value="plate">Vintage Plate</option>
+                    <option value="hall">Concert Hall</option>
+                    <option value="cathedral">Cathedral</option>
+                  </select>
+                  <label class="mono" style=${{ fontSize: "11px" }}>Reverb Wet: ${Math.round((dspRef.current?.state.reverbWet ?? 0.3) * 100)}%
+                    <input type="range" min="0" max="85" value=${Math.round((dspRef.current?.state.reverbWet ?? 0.3) * 100)} style=${{ width: "100%" }}
+                      onInput=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.reverbWet = Number(e.target.value) / 100; syncDspUi(); }} />
+                  </label>
+                  <label style=${{ fontSize: "12px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span>Stereo Delay (Echo)</span>
+                    <input type="checkbox" checked=${Boolean(dspRef.current?.state.delayEnabled)}
+                      onChange=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.delayEnabled = e.target.checked; syncDspUi(); }} />
+                  </label>
+                  <label class="mono" style=${{ fontSize: "11px" }}>Delay Time: ${Math.round((dspRef.current?.state.delayTime ?? 0.28) * 1000)} ms
+                    <input type="range" min="80" max="600" step="10" value=${Math.round((dspRef.current?.state.delayTime ?? 0.28) * 1000)} style=${{ width: "100%" }}
+                      onInput=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.delayTime = Number(e.target.value) / 1000; syncDspUi(); }} />
+                  </label>
+                </div>
+
+                <div class="am-banner" style=${{ flexDirection: "column", alignItems: "stretch", marginBottom: "0" }}>
+                  <strong>8D Audio, Speed & Background ML</strong>
+                  <label style=${{ display: "flex", justifyContent: "space-between", fontSize: "13px" }}>
+                    <span>8D Spatial Audio (360° Pan)</span>
+                    <input type="checkbox" checked=${Boolean(dspRef.current?.state.spatial8d)}
+                      onChange=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.spatial8d = e.target.checked; syncDspUi(); }} />
+                  </label>
+                  <label class="mono" style=${{ fontSize: "11px" }}>8D Speed: ${(dspRef.current?.state.spatialRate ?? 0.14).toFixed(2)} Hz
+                    <input type="range" min="0.05" max="0.45" step="0.01" value=${dspRef.current?.state.spatialRate ?? 0.14} style=${{ width: "100%" }}
+                      onInput=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.spatialRate = Number(e.target.value); syncDspUi(); }} />
+                  </label>
+                  <label class="mono" style=${{ fontSize: "11px" }}>Tempo / Speed: ${(dspRef.current?.state.speed ?? 1.0).toFixed(2)}×
+                    <input type="range" min="0.65" max="1.5" step="0.02" value=${dspRef.current?.state.speed ?? 1.0} style=${{ width: "100%" }}
+                      onInput=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.speed = Number(e.target.value); syncDspUi(); }} />
+                  </label>
+                  <label style=${{ display: "flex", justifyContent: "space-between", fontSize: "13px" }}>
+                    <span>Soft Clipper (Limiter)</span>
+                    <input type="checkbox" checked=${Boolean(dspRef.current?.state.softClipper ?? true)}
+                      onChange=${(e) => { dspRef.current?.ensureGraph(); dspRef.current.state.softClipper = e.target.checked; syncDspUi(); }} />
+                  </label>
+                  <label style=${{ display: "flex", justifyContent: "space-between", fontSize: "13px" }}>
+                    <span>SponsorBlock Auto-Skip</span>
+                    <input type="checkbox" checked=${sbEnabled} onChange=${(e) => { setSbEnabled(e.target.checked); localStorage.setItem("simppod_sb", JSON.stringify(e.target.checked)); }} />
+                  </label>
+                  <div class="mono" style=${{ fontSize: "10.5px", color: "var(--text-secondary)", borderTop: "1px solid var(--border)", paddingTop: "8px" }}>
+                    ML Engine: ${mlProfile.engine || "scikit-learn SGDClassifier"} · BG Epochs: ${mlProfile.bgEpochs || 0} · Updates: ${mlProfile.steps || 0}
+                  </div>
+                </div>
+              </div>
+            </div>
+          `}
+          <footer class="am-rating-footer">
+            <span>Enjoying SimpPod? ${userRating ? `Rated ${userRating}/5` : "Leave a quick rating"}</span>
+            <${PeekRating}
+              value=${userRating}
+              labels=${["Meh", "Okay", "Good", "Great", "Fire!"]}
+              activeColor=${adaptivePalette[0]}
+              idleColor="var(--text-tertiary)"
+              size=${20}
+              onChange=${(val) => {
+                setUserRating(val);
+                localStorage.setItem("simppod_user_rating", String(val));
+                if (val > 0) showToast(`Thanks for rating SimpPod ${val}/5!`);
+              }}
+            />
+          </footer>
+        </main>
+      </div>
+
+      <!-- Full-Width Sleek Bottom Player Bar -->
+      <footer class="am-player-dock">
+        <div class="am-dock-left">
+          <img class="am-now-art" src=${currentTrack?.thumbnail || FALLBACK_ART} alt="" onClick=${() => currentTrack && setShowFull(true)} />
+          <div class="am-now-meta">
+            <div class="am-now-title-row">
+              <div class="am-now-title" onClick=${() => currentTrack && setShowFull(true)}>${currentTrack?.title || "Nothing playing"}</div>
+              <${PulseHeart}
+                liked=${Boolean(currentTrack && isFav(currentTrack))}
+                showCount=${false}
+                size=${17}
+                pillColor="transparent"
+                idleColor="var(--text-secondary)"
+                likedColor="var(--accent)"
+                onChange=${() => currentTrack && toggleFav(currentTrack)}
+                label="Favorite"
+              />
+            </div>
+            <div class="am-now-artist" onClick=${() => currentTrack && setShowFull(true)}>${activeVerseText && isPlaying ? `♪ ${activeVerseText}` : (currentTrack?.artist || "")}</div>
+          </div>
+        </div>
+
+        <div class="am-dock-center">
+          <div class="am-transport">
+            <${Dock}
+              baseItemSize=${34}
+              magnification=${46}
+              panelHeight=${48}
+              distance=${105}
+              gap=${12}
+              items=${[
+                { key: "shuffle", icon: Icon.shuffle, label: "Shuffle", active: shuffle, onClick: () => setShuffle(!shuffle) },
+                { key: "prev", icon: Icon.prev, label: "Previous", onClick: playPrev },
+                {
+                  key: "play",
+                  icon: isPlaying ? Icon.pause : Icon.play,
+                  label: isPlaying ? "Pause" : "Play",
+                  isPlay: true,
+                  baseSize: 40,
+                  magnification: 52,
+                  onClick: togglePlay,
+                  menu: [
+                    { label: isPlaying ? "Pause Track" : "Play Track", onClick: togglePlay },
+                    { label: "Play Smart Mix", onClick: playSmartMix },
+                    { separator: true },
+                    { label: "Open Broadcast", onClick: () => { navigateTo("broadcast"); fetchBroadcastRooms(); } },
+                  ],
+                },
+                { key: "next", icon: Icon.next, label: "Next", onClick: () => playNext(false) },
+                { key: "repeat", icon: Icon.repeat, label: repeat === "one" ? "Repeat One" : "Repeat", badge: repeat === "one" ? "1" : null, active: repeat !== "off", onClick: () => setRepeat((r) => (r === "off" ? "all" : r === "all" ? "one" : "off")) },
+              ]}
+            />
+          </div>
+          <div class="am-scrubber-row">
+            <span>${fmtTime(curTime)}</span>
+            <div class="am-pill-progress" onClick=${(e) => {
+              if (!audioRef.current || !duration) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              audioRef.current.currentTime = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * duration;
+            }}>
+              <div class="am-pill-fill" style=${{ width: `${duration > 0 ? Math.min(100, (curTime / duration) * 100) : 0}%` }}></div>
+              ${sponsorSegs.map((s) => duration > 0 ? html`<span key=${s.uuid} class="sb-mark" style=${{ left: `${(s.start / duration) * 100}%`, width: `${Math.max(1, ((s.end - s.start) / duration) * 100)}%` }}></span>` : null)}
+            </div>
+            <span>${fmtTime(duration)}</span>
+          </div>
+        </div>
+
+        <div class="am-player-right">
+          <${Dock}
+            baseSize=${32}
+            magnification=${42}
+            distance=${90}
+            gap=${6}
+            items=${[
+              { key: "lyrics", icon: Icon.lyrics, label: "Lyrics", active: showFull, onClick: () => setShowFull((v) => !v) },
+              { key: "eq", icon: Icon.eq, label: "Equalizer & DSP", active: view === "dsp", onClick: () => navigateTo("dsp") },
+              { key: "queue", icon: Icon.queue, label: "Queue", active: showQueue, onClick: () => setShowQueue((v) => !v) },
+            ]}
+          />
+          <div class="am-volume-wrap" title="Volume">
+            <span class="am-volume-ico">${Icon.volume}</span>
+            <input class="am-volume-slider" type="range" min="0" max="1" step="0.02" value=${volume} style=${{ background: `linear-gradient(to right, var(--text) ${Math.round(volume * 100)}%, var(--border-strong) ${Math.round(volume * 100)}%)` }} onInput=${(e) => { const v = Number(e.target.value); setVolume(v); if (audioRef.current) audioRef.current.volume = v; }} />
+          </div>
+          <${Dock}
+            baseSize=${32}
+            magnification=${42}
+            distance=${80}
+            gap=${4}
+            items=${[
+              { key: "expand", icon: Icon.expand, label: "Full Screen", onClick: () => currentTrack && setShowFull(true) },
+            ]}
+          />
+        </div>
+      </footer>
+
+      ${showQueue && html`
+        <aside class="am-drawer">
+          <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+            <strong>Up Next (${queue.length})</strong>
+            <div style=${{ display: "flex", gap: "6px" }}>
+              ${queue.length > 0 && html`<button class="am-btn am-btn-sm" onClick=${() => setShareModal({ title: "Up Next Queue", tracks: queue })}>Share</button>`}
+              <button class="am-btn am-btn-sm" onClick=${() => setShowQueue(false)}>✕</button>
+            </div>
+          </div>
+          <div style=${{ flex: "1", overflowY: "auto" }}>${queue.map((tr, i) => TrackRow(tr, queue, i))}</div>
+        </aside>
+      `}
+
+      ${showFull && currentTrack && html`
+        <div class="am-full">
+          <div ref=${fullBgRef} class="am-full-bg" style=${{ backgroundImage: `url('${currentTrack.thumbnail || ""}')` }}></div>
+          <div class="am-full-inner">
+            <div class="am-full-top">
+              <span class="am-full-status">
+                ${lyrics.synced ? "Synced Lyrics" : plainLines.length ? "Lyrics" : "Now Playing"}
+              </span>
+              <div class="am-full-actions">
+                <div class="am-full-sync-pill" title="Translate lyrics">
+                  <select class="am-full-trans-select" value=${transLang} onChange=${(e) => setTransLang(e.target.value)}>
+                    <option value="off">Translate: Off</option>
+                    <option value="en">EN</option>
+                    <option value="hi">HI</option>
+                    <option value="ja">JA</option>
+                    <option value="es">ES</option>
+                    <option value="ko">KO</option>
+                    <option value="fr">FR</option>
+                  </select>
+                </div>
+                <div class="am-full-sync-pill" title="Adjust lyrics timing offset">
+                  <button type="button" onClick=${() => setLyricOffset((o) => Number((o - 0.5).toFixed(1)))}>−0.5s</button>
+                  <button type="button" class="am-full-sync-val" onClick=${() => setLyricOffset(0)} title="Reset offset">${lyricOffset === 0 ? "Sync" : lyricOffset > 0 ? `+${lyricOffset}s` : `${lyricOffset}s`}</button>
+                  <button type="button" onClick=${() => setLyricOffset((o) => Number((o + 0.5).toFixed(1)))}>+0.5s</button>
+                </div>
+                <button type="button" class="am-full-close" onClick=${() => setShowFull(false)} aria-label="Close">✕</button>
+              </div>
+            </div>
+            <div class="am-full-grid">
+              <div style=${{ display: "flex", flexDirection: "column", gap: "16px" }}>
+                <img ref=${fullArtRef} class="am-full-art" src=${currentTrack.thumbnail || FALLBACK_ART} alt="" />
+                <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
+                  <div style=${{ minWidth: "0" }}>
+                    <div style=${{ fontSize: "22px", fontWeight: "700", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>${currentTrack.title}</div>
+                    <div style=${{ fontSize: "14px", opacity: "0.75" }}>${currentTrack.artist}</div>
+                  </div>
+                  <${PulseHeart}
+                    liked=${isFav(currentTrack)}
+                    showCount=${false}
+                    size=${22}
+                    pillColor="rgba(255,255,255,0.08)"
+                    idleColor="rgba(255,255,255,0.8)"
+                    likedColor="var(--accent)"
+                    onChange=${() => toggleFav(currentTrack)}
+                    label="Favorite"
+                  />
+                </div>
+                <input class="am-volume-slider" style=${{ width: "100%", accentColor: "#fff" }} type="range" min="0" max=${duration || 100} value=${curTime} onInput=${(e) => { if (audioRef.current) audioRef.current.currentTime = Number(e.target.value); }} />
+                <div style=${{ display: "flex", justifyContent: "center", gap: "20px", alignItems: "center" }}>
+                  <button class="am-t-btn" style=${{ color: "#fff", opacity: "0.95" }} onClick=${playPrev} title="Previous">${Icon.prev}</button>
+                  <button class="am-t-btn play" style=${{ width: "50px", height: "50px", background: "#fff", color: "#000", borderRadius: "50%" }} onClick=${togglePlay} title="Play / Pause">${isPlaying ? Icon.pause : Icon.play}</button>
+                  <button class="am-t-btn" style=${{ color: "#fff", opacity: "0.95" }} onClick=${() => playNext(false)} title="Next">${Icon.next}</button>
+                </div>
+              </div>
+              <div style=${{ display: "flex", flexDirection: "column", minHeight: "0", height: "100%", justifyContent: "center" }}>
+                <div ref=${lyricsBoxRef} class="am-lyrics-scroll">
+                  ${lyrics.synced && lyrics.lines?.length
+                    ? lyrics.lines.map((ln, idx) => html`
+                        <div
+                          key=${idx}
+                          ref=${idx === activeLyricIdx ? activeLyricElRef : null}
+                          class=${`am-lyric ${idx === activeLyricIdx ? "active" : ""}`}
+                          onClick=${() => { if (audioRef.current) audioRef.current.currentTime = Math.max(0, ln.time - lyricOffset); }}
+                        >
+                          ${ln.text}
+                          ${(transLang !== "off" && translatedLines[idx] && translatedLines[idx] !== ln.text)
+                            ? html`<span class="am-lyric-sub">${translatedLines[idx]}</span>`
+                            : null}
+                        </div>
+                      `)
+                    : plainLines.length
+                    ? plainLines.map((txt, idx) => html`
+                        <div
+                          key=${idx}
+                          ref=${idx === activeLyricIdx ? activeLyricElRef : null}
+                          class=${`am-lyric ${idx === activeLyricIdx ? "active" : ""}`}
+                          onClick=${() => { if (audioRef.current && duration > 0) audioRef.current.currentTime = (idx / plainLines.length) * duration; }}
+                        >
+                          ${txt}
+                          ${(transLang !== "off" && translatedLines[idx] && translatedLines[idx] !== txt)
+                            ? html`<span class="am-lyric-sub">${translatedLines[idx]}</span>`
+                            : null}
+                        </div>
+                      `)
+                    : html`<div class="am-lyric active" style=${{ fontSize: "18px" }}>No lyrics found for this track.</div>`}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `}
+
+      ${showGuide && html`
+        <${WelcomeGuideModal}
+          mlProfile=${mlProfile}
+          theme=${theme}
+          themes=${allThemes}
+          onTheme=${(tId) => setTheme(tId)}
+          onSave=${async (favArtists, favGenres) => {
+            localStorage.setItem("simppod_welcomed_v2", "1");
+            const r = await fetch("/api/ml/preferences", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ favArtists, favGenres }) });
+            if (r.ok) setMlProfile(await r.json());
+            setShowGuide(false);
+          }}
+          onClose=${() => { localStorage.setItem("simppod_welcomed_v2", "1"); setShowGuide(false); }}
+        />
+      `}
+
+      ${customThemeModal && html`
+        <${CustomThemeModal}
+          initial=${customThemeModal}
+          onClose=${() => setCustomThemeModal(null)}
+          onSave=${(ct) => {
+            setCustomThemes((prev) => [ct, ...prev.filter((x) => x.id !== ct.id)]);
+            setTheme(ct.id);
+            setCustomThemeModal(null);
+            showToast(`Applied custom theme: ${ct.label}`);
+          }}
+        />
+      `}
+
+      ${shareModal && html`
+        <${SharePlaylistModal}
+          initial=${shareModal}
+          onClose=${() => setShareModal(null)}
+          onPublished=${(pl) => {
+            setShareModal(null);
+            loadSharedPlaylists("");
+            openSharedDetail(pl.shareId, false);
+            const url = `${location.origin}/share/${pl.shareId}`;
+            navigator.clipboard?.writeText(url).catch(() => {});
+            showToast("Playlist shared & link copied!");
+          }}
+        />
+      `}
+
+      ${syncModalOpen && html`
+        <${SyncPlaylistModal}
+          onClose=${() => setSyncModalOpen(false)}
+          onSynced=${(pl) => {
+            setSyncModalOpen(false);
+            loadSharedPlaylists("");
+            setActivePlaylist({ kind: "synced", data: pl });
+            showToast(`Synced ${pl.trackCount} tracks from ${pl.provider}`);
+          }}
+        />
+      `}
+
+      ${addPlTrack && html`
+        <div class="am-modal-bg" onClick=${() => setAddPlTrack(null)}>
+          <div class="am-modal" onClick=${(e) => e.stopPropagation()}>
+            <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+              <strong>Add "${addPlTrack.title}" to Playlist</strong>
+              <button class="am-btn am-btn-sm" onClick=${() => setAddPlTrack(null)}>✕</button>
+            </div>
+            <div style=${{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              ${localPlaylists.map((pl) => html`
+                <button key=${pl.id} class="am-btn" onClick=${() => {
+                  setLocalPlaylists((prev) => prev.map((x) => x.id === pl.id ? { ...x, tracks: [...x.tracks, addPlTrack] } : x));
+                  setAddPlTrack(null);
+                }}>${pl.name} (${pl.tracks.length})</button>
+              `)}
+              <button class="am-btn am-btn-accent" onClick=${() => {
+                const name = prompt("New playlist name:");
+                if (name?.trim()) setLocalPlaylists((prev) => [{ id: `pl_${Date.now()}`, name: name.trim(), tracks: [addPlTrack] }, ...prev]);
+                setAddPlTrack(null);
+              }}>+ New Playlist</button>
+            </div>
+          </div>
+        </div>
+      `}
+      ${toastMsg && html`<div class="sp-toast">${toastMsg}</div>`}
+    </${ClickSpark}>
+  `;
+}
+
+function WelcomeGuideModal({ mlProfile, theme, themes, onTheme, onSave, onClose }) {
+  const [step, setStep] = useState(1);
+  const [genres, setGenres] = useState(() => new Set(mlProfile.favGenres || []));
+  const [artists, setArtists] = useState(() => new Set(mlProfile.favArtists || []));
+  const [artistInput, setArtistInput] = useState("");
+  const cardRef = useRef(null);
+
+  const artistCatalog = [
+    { name: "The Weeknd", grad: "linear-gradient(135deg,#e11d48,#1e1b4b)" },
+    { name: "Daft Punk", grad: "linear-gradient(135deg,#f59e0b,#111827)" },
+    { name: "Arijit Singh", grad: "linear-gradient(135deg,#0ea5e9,#1e293b)" },
+    { name: "Taylor Swift", grad: "linear-gradient(135deg,#a855f7,#3b0764)" },
+    { name: "Tame Impala", grad: "linear-gradient(135deg,#ec4899,#4c1d95)" },
+    { name: "Kendrick Lamar", grad: "linear-gradient(135deg,#ef4444,#18181b)" },
+    { name: "Frank Ocean", grad: "linear-gradient(135deg,#10b981,#064e3b)" },
+    { name: "AP Dhillon", grad: "linear-gradient(135deg,#f97316,#27272a)" },
+    { name: "Radiohead", grad: "linear-gradient(135deg,#64748b,#0f172a)" },
+    { name: "Pritam", grad: "linear-gradient(135deg,#14b8a6,#134e4a)" },
+    { name: "Billie Eilish", grad: "linear-gradient(135deg,#22c55e,#052e16)" },
+    { name: "Karan Aujla", grad: "linear-gradient(135deg,#eab308,#1c1917)" },
+  ];
+
+  // Include any custom artists the user already added
+  const allArtists = [...artistCatalog];
+  artists.forEach((name) => {
+    if (!allArtists.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
+      allArtists.unshift({ name, grad: "linear-gradient(135deg,#fa243c,#1c1c1e)" });
+    }
+  });
+
+  const visibleArtists = artistInput.trim()
+    ? allArtists.filter((a) => a.name.toLowerCase().includes(artistInput.trim().toLowerCase()))
+    : allArtists;
+
+  useEffect(() => {
+    if (window.gsap && cardRef.current) {
+      gsap.fromTo(cardRef.current, { y: 18, opacity: 0, scale: 0.97 }, { y: 0, opacity: 1, scale: 1, duration: 0.28, ease: "power2.out" });
+    }
+  }, [step]);
+
+  const toggleArtist = (name) => {
+    setArtists((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
+  const addCustomArtist = (e) => {
+    e.preventDefault();
+    const val = artistInput.trim();
+    if (!val) return;
+    setArtists((prev) => new Set([...prev, val]));
+    setArtistInput("");
+  };
+
+  return html`
+    <div class="am-modal-bg" onClick=${onClose}>
+      <div ref=${cardRef} class="sp-onboard" onClick=${(e) => e.stopPropagation()}>
+        <div class="sp-onboard-head">
+          <div>
+            <div class="jp-kicker" style=${{ marginBottom: "4px" }}>STEP ${step} OF 2 · TASTE SETUP</div>
+            <h2 class="sp-onboard-title">
+              ${step === 1 ? "What music moves you?" : "Choose artists you like"}
+            </h2>
+            <p class="sp-onboard-sub">
+              ${step === 1
+                ? "Pick your genres and visual atmosphere. Our ML model learns from every song you play."
+                : "Select 3 or more artists — or type any artist name — to personalize your Home & Smart Mix."}
+            </p>
+          </div>
+          <button class="am-btn am-btn-sm" onClick=${onClose}>Skip</button>
+        </div>
+
+        <div class="sp-onboard-body">
+          ${step === 1 ? html`
+            <div>
+              <div class="sp-genre-grid">
+                ${(mlProfile.availableGenres || []).map((g) => {
+                  const sel = genres.has(g);
+                  return html`
+                    <button
+                      key=${g}
+                      type="button"
+                      class=${`sp-genre-card ${sel ? "selected" : ""}`}
+                      onClick=${() => setGenres((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(g)) next.delete(g); else next.add(g);
+                        return next;
+                      })}
+                    >
+                      ${sel && html`<span class="sp-check-dot">✓</span>`}
+                      <span>${g}</span>
+                    </button>
+                  `;
+                })}
+              </div>
+
+              <div style=${{ marginTop: "20px", paddingTop: "16px", borderTop: "1px solid var(--border)" }}>
+                <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+                  <strong style=${{ fontSize: "13px" }}>Visual Atmosphere & Ambient Lighting</strong>
+                </div>
+                <${JellyRadio}
+                  size="sm"
+                  items=${(themes || THEMES).map((t) => ({ value: t.id, label: t.label }))}
+                  value=${theme}
+                  onChange=${(id) => onTheme(id)}
+                  ariaLabel="Visual Theme"
+                />
+              </div>
+            </div>
+          ` : html`
+            <div>
+              <form onSubmit=${addCustomArtist} style=${{ display: "flex", gap: "8px" }}>
+                <input
+                  class="am-input"
+                  placeholder="Search or type any artist and press Enter..."
+                  value=${artistInput}
+                  onInput=${(e) => setArtistInput(e.target.value)}
+                />
+                ${artistInput.trim() && html`<button type="submit" class="am-btn am-btn-accent">+ Add</button>`}
+              </form>
+
+              <div class="sp-artist-grid">
+                ${visibleArtists.map((a) => {
+                  const sel = artists.has(a.name);
+                  const initials = a.name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+                  return html`
+                    <button
+                      key=${a.name}
+                      type="button"
+                      class=${`sp-artist-card ${sel ? "selected" : ""}`}
+                      onClick=${() => toggleArtist(a.name)}
+                    >
+                      <div class="sp-artist-avatar" style=${{ background: a.grad }}>
+                        <span>${initials}</span>
+                        ${sel && html`<span class="sp-check-dot" style=${{ top: "2px", right: "2px" }}>✓</span>`}
+                      </div>
+                      <span class="sp-artist-name">${a.name}</span>
+                    </button>
+                  `;
+                })}
+              </div>
+            </div>
+          `}
+        </div>
+
+        <div class="sp-onboard-foot">
+          <div style=${{ fontSize: "12px", color: "var(--text-secondary)" }}>
+            ${step === 1
+              ? `${genres.size} music type(s) selected`
+              : `${artists.size} artist(s) selected`}
+          </div>
+          <div style=${{ display: "flex", gap: "8px" }}>
+            ${step === 2 && html`<button class="am-btn" type="button" onClick=${() => setStep(1)}>Back</button>`}
+            ${step === 1
+              ? html`<button class="sp-pill-cta" type="button" onClick=${() => setStep(2)}>Next</button>`
+              : html`<button class="sp-pill-cta accent" type="button" onClick=${() => onSave(Array.from(artists), Array.from(genres))}>Start Listening</button>`}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function SharePlaylistModal({ initial, onClose, onPublished }) {
+  const [title, setTitle] = useState(initial.title || "Midnight Mix");
+  const [author, setAuthor] = useState("Listener");
+  const [desc, setDesc] = useState("");
+  const tracks = (initial.tracks || []).filter((t) => t.videoId || t.title);
+
+  return html`
+    <div class="am-modal-bg" onClick=${onClose}>
+      <div class="am-modal" onClick=${(e) => e.stopPropagation()}>
+        <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+          <strong style=${{ fontSize: "17px" }}>Share Playlist Openly</strong>
+          <button class="am-btn am-btn-sm" onClick=${onClose}>✕</button>
+        </div>
+        <div style=${{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          <input class="am-input" value=${title} onInput=${(e) => setTitle(e.target.value)} placeholder="Playlist Title" />
+          <input class="am-input" value=${author} onInput=${(e) => setAuthor(e.target.value)} placeholder="Your Name" />
+          <textarea class="am-input" rows="2" value=${desc} onInput=${(e) => setDesc(e.target.value)} placeholder="Description (optional)"></textarea>
+          <div class="mono" style=${{ fontSize: "11px", color: "var(--text-secondary)" }}>${tracks.length} tracks included</div>
+          <button class="am-btn am-btn-accent" onClick=${async () => {
+            const r = await fetch("/api/playlists/share", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ title, author, description: desc, tags: ["Open Mix"], tracks, isPublic: true }),
+            });
+            if (r.ok) onPublished((await r.json()).playlist);
+          }}>Publish Open Playlist</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function SyncPlaylistModal({ onClose, onSynced }) {
+  const [urlOrId, setUrlOrId] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState("");
+
+  const handleSync = async (e) => {
+    e.preventDefault();
+    if (!urlOrId.trim()) return;
+    setLoading(true);
+    setErr("");
+    try {
+      const r = await fetch("/api/playlists/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ urlOrId: urlOrId.trim() }),
+      });
+      if (!r.ok) {
+        const txt = await r.text();
+        throw new Error(txt || "Sync failed");
+      }
+      onSynced((await r.json()).playlist);
+    } catch (ex) {
+      setErr(ex.message || "Could not sync playlist");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return html`
+    <div class="am-modal-bg" onClick=${onClose}>
+      <div class="am-modal" onClick=${(e) => e.stopPropagation()}>
+        <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+          <strong style=${{ fontSize: "17px" }}>Sync Spotify or YouTube Playlist</strong>
+          <button class="am-btn am-btn-sm" onClick=${onClose}>✕</button>
+        </div>
+        <p style=${{ fontSize: "12.5px", color: "var(--text-secondary)", margin: "0 0 12px" }}>
+          Paste any public <strong>Spotify</strong> (<span class="mono">open.spotify.com/playlist/...</span>) or <strong>YouTube / YouTube Music</strong> playlist URL. No login required.
+        </p>
+        <form onSubmit=${handleSync} style=${{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          <input class="am-input" value=${urlOrId} onInput=${(e) => setUrlOrId(e.target.value)} placeholder="https://open.spotify.com/playlist/... or YouTube playlist URL" />
+          ${err && html`<div class="mono" style=${{ fontSize: "11px", color: "var(--accent)" }}>${err}</div>`}
+          <button class="am-btn am-btn-accent" type="submit" disabled=${loading}>
+            ${loading ? "Syncing tracks..." : "Sync Playlist Now"}
+          </button>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function CustomThemeModal({ initial, onClose, onSave }) {
+  const [name, setName] = useState(initial?.name || "");
+  const [accent, setAccent] = useState(initial?.accent || "#fa243c");
+  const [bgColor, setBgColor] = useState(initial?.bgColor || "#09090d");
+  const [lightText, setLightText] = useState(initial?.lightText ?? true);
+  const [shader, setShader] = useState(initial?.shader || "none");
+  const [mediaUrl, setMediaUrl] = useState(initial?.mediaUrl || "");
+  const [mediaType, setMediaType] = useState(initial?.mediaType || "image");
+
+  const handleFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setMediaType(file.type.startsWith("video") ? "video" : "image");
+    if (file.type.startsWith("video")) {
+      setMediaUrl(URL.createObjectURL(file));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setMediaUrl(String(reader.result || ""));
+    reader.readAsDataURL(file);
+  };
+
+  return html`
+    <div class="am-modal-bg" onClick=${onClose}>
+      <div class="am-modal" onClick=${(e) => e.stopPropagation()}>
+        <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+          <strong style=${{ fontSize: "17px" }}>Create Custom Theme</strong>
+          <button class="am-btn am-btn-sm" onClick=${onClose}>✕</button>
+        </div>
+        <form style=${{ display: "flex", flexDirection: "column", gap: "10px" }} onSubmit=${(e) => {
+          e.preventDefault();
+          const label = name.trim() || "My Theme";
+          onSave({
+            id: `custom_${Date.now()}`,
+            label,
+            isCustom: true,
+            dot: accent,
+            accent,
+            bgColor,
+            lightText,
+            shader,
+            mediaUrl: mediaUrl.trim(),
+            mediaType,
+          });
+        }}>
+          <input class="am-input" value=${name} onInput=${(e) => setName(e.target.value)} placeholder="Theme Name (e.g. Neon Night)" />
+          <div style=${{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", fontSize: "12px" }}>
+            <label style=${{ display: "flex", flexDirection: "column", gap: "4px" }}>
+              <span>Accent Color</span>
+              <input type="color" value=${accent} onInput=${(e) => setAccent(e.target.value)} style=${{ width: "100%", height: "34px", borderRadius: "8px", border: "1px solid var(--border)", background: "transparent" }} />
+            </label>
+            <label style=${{ display: "flex", flexDirection: "column", gap: "4px" }}>
+              <span>Background Base</span>
+              <input type="color" value=${bgColor} onInput=${(e) => setBgColor(e.target.value)} style=${{ width: "100%", height: "34px", borderRadius: "8px", border: "1px solid var(--border)", background: "transparent" }} />
+            </label>
+          </div>
+          <label style=${{ fontSize: "12px", display: "flex", flexDirection: "column", gap: "4px" }}>
+            <span>Shader Overlay</span>
+            <select class="am-input" value=${shader} onChange=${(e) => setShader(e.target.value)}>
+              <option value="none">Solid / Wallpaper Only</option>
+              <option value="aurora">Aurora Flow</option>
+              <option value="rays">Volumetric Light Rays</option>
+              <option value="ascii">Album Art ASCII</option>
+            </select>
+          </label>
+          <input class="am-input" value=${mediaUrl} onInput=${(e) => {
+            const v = e.target.value;
+            setMediaUrl(v);
+            setMediaType(/\.(mp4|webm)(\?|$)/i.test(v) ? "video" : "image");
+          }} placeholder="Wallpaper Image or MP4 Video URL (optional)" />
+          <label class="am-btn am-btn-sm" style=${{ textAlign: "center" }}>
+            Upload Wallpaper Image / Video
+            <input type="file" accept="image/*,video/*" style=${{ display: "none" }} onChange=${handleFile} />
+          </label>
+          <label style=${{ display: "flex", gap: "8px", alignItems: "center", fontSize: "12.5px" }}>
+            <input type="checkbox" checked=${lightText} onChange=${(e) => setLightText(e.target.checked)} />
+            <span>Use light text (for dark backgrounds)</span>
+          </label>
+          <button class="am-btn am-btn-accent" type="submit">Save & Apply Theme</button>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(html`<${App} />`);
