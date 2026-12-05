@@ -330,11 +330,12 @@ const LightRays = ({
       const cssHeight = Math.max(1, rect.height);
       const detail = s.density * (0.35 + 0.65 * s.sharpness);
       const sampling = Math.max(clamp(0.35 + 0.3 * detail, 0.5, 2), s.noise > 0 ? 1 : 0);
+      const budget = window.innerWidth <= 768 ? 450000 : PIXEL_BUDGET;
       const ratio = Math.min(
         window.devicePixelRatio || 1,
         s.maxRatio,
         sampling,
-        Math.sqrt(PIXEL_BUDGET / (cssWidth * cssHeight))
+        Math.sqrt(budget / (cssWidth * cssHeight))
       );
       const width = Math.max(1, Math.round(cssWidth * ratio));
       const height = Math.max(1, Math.round(cssHeight * ratio));

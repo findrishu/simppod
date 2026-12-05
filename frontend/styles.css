@@ -1705,6 +1705,19 @@ button { cursor: pointer; }
   .am-t-btn svg { width: 20px; height: 20px; }
   .am-pill-progress { min-height: 8px; touch-action: pan-y; }
   .am-btn, .am-chip, .browse-tile { touch-action: manipulation; }
+  /* Low-end mobile GPU smoothness optimizations */
+  .mesh-orb-2, .mesh-orb-3 { display: none; }
+  .mesh-orb { filter: blur(42px); opacity: 0.24; }
+  .am-player-dock, .am-sidebar, .bc-card, .am-banner {
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .am-modal, .sp-onboard {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .am-full-bg { filter: blur(22px) brightness(0.45); }
+  .am-card, .am-track-row { contain: layout style paint; }
 }
 
 @media (max-width: 360px) {

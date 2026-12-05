@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ah";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205aj";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,16 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205ah";
+} from "/static/reactbits.js?v=20261205aj";
+
+const isMobileViewport = typeof window !== "undefined" && window.innerWidth <= 768;
+const isLowPowerDevice = Boolean(
+  isMobileViewport && (
+    (typeof navigator !== "undefined" && navigator.deviceMemory && navigator.deviceMemory <= 4) ||
+    (typeof navigator !== "undefined" && navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
+    window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+  )
+);
 
 const { useState, useEffect, useRef, useCallback } = React;
 const html = htm.bind(React.createElement);
@@ -242,7 +251,7 @@ function App() {
   const [offlineBytes, setOfflineBytes] = useState(0);
   const offlineBlobUrlRef = useRef(null);
   const [downloadingKeys, setDownloadingKeys] = useState({});
-  const [appVersion, setAppVersion] = useState("1.1.1");
+  const [appVersion, setAppVersion] = useState("1.1.2");
   const [lanUrls, setLanUrls] = useState([]);
   const [adsConfig, setAdsConfig] = useState(null);
   const [updateInfo, setUpdateInfo] = useState(null);
@@ -356,9 +365,9 @@ function App() {
     } catch {}
   }, [view]);
 
-  // GSAP subtle entrance
+  // GSAP subtle entrance (skip on low-power mobile devices for zero-lag tab switching)
   useEffect(() => {
-    if (!window.gsap) return;
+    if (!window.gsap || isLowPowerDevice) return;
     const targets = document.querySelectorAll(".am-card, .am-track-row, .browse-tile");
     if (targets.length) {
       gsap.fromTo(
@@ -435,12 +444,18 @@ function App() {
     const scaleVerd = verdantVidRef.current && window.gsap ? gsap.quickTo(verdantVidRef.current, "scale", { duration: 0.18, ease: "power2.out" }) : null;
     const scaleArt = fullArtRef.current && window.gsap ? gsap.quickTo(fullArtRef.current, "scale", { duration: 0.14, ease: "power2.out" }) : null;
 
-    const tick = () => {
+    let lastBeatTick = 0;
+    const tick = (now = 0) => {
       rafId = requestAnimationFrame(tick);
-      if (!isPlaying || !dspRef.current) {
+      if (document.hidden || !isPlaying || !dspRef.current) {
         beatSignalRef.current = { isBeat: false, pulse: 0, bass: 0, energy: 0 };
         return;
       }
+      // Throttle visual beat updates to ~20fps on mobile to keep scrolling smooth on low-end GPUs
+      if (isMobileViewport && (now - lastBeatTick) < 48) {
+        return;
+      }
+      lastBeatTick = now;
       if (audioRef.current && showFull) {
         setCurTime(audioRef.current.currentTime || 0);
       }
@@ -1273,15 +1288,16 @@ function App() {
           <${LightRays}
             raysOrigin="top-center"
             raysColor=${activeCustomTheme?.accent || adaptivePalette[0]}
-            raysSpeed=${1.0}
+            raysSpeed=${isMobileViewport ? 0.65 : 1.0}
             lightSpread=${0.62}
             rayLength=${2.8}
-            rayDensity=${1.15}
-            glow=${0.7}
-            haze=${0.32}
-            pulsating=${true}
-            followMouse=${true}
-            mouseInfluence=${0.14}
+            rayDensity=${isMobileViewport ? 0.7 : 1.15}
+            glow=${isLowPowerDevice ? 0.4 : 0.7}
+            haze=${isLowPowerDevice ? 0.18 : 0.32}
+            pulsating=${!isLowPowerDevice}
+            followMouse=${!isMobileViewport}
+            mouseInfluence=${isMobileViewport ? 0 : 0.14}
+            maxDevicePixelRatio=${isMobileViewport ? 0.8 : 2}
             beatSignalRef=${beatSignalRef}
           />
         `}
