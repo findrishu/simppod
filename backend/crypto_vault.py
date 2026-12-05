@@ -252,7 +252,10 @@ def decrypt_bytes(token: str, context: str = "vault", passphrase: str = "") -> b
     if scheme == "aesgcm":
         if _AESGCM is None:
             raise ValueError("AES-GCM backend unavailable for this envelope")
-        return _AESGCM(subkey).decrypt(nonce, ct + tag, aad)
+        try:
+            return _AESGCM(subkey).decrypt(nonce, ct + tag, aad)
+        except Exception as exc:
+            raise ValueError("Encrypted payload failed integrity verification") from exc
     if scheme == "chacha":
         return _chacha20_poly1305_open(subkey, nonce, ct, tag, aad)
     raise ValueError("Unsupported cipher scheme")
