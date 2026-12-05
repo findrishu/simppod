@@ -553,7 +553,7 @@ button { cursor: pointer; }
   .browse-tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
-  .browse-tile-grid { grid-template-columns: 1fr; }
+  .browse-tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .browse-tile {
   display: flex;
@@ -1598,18 +1598,75 @@ button { cursor: pointer; }
 }
 
 @media (max-width: 640px) {
-  :root { --player-h: 76px; }
-  .am-hscroll .am-card, .am-grid .am-card, .am-card { flex: 0 0 104px; width: 104px; min-width: 104px; max-width: 104px; }
-  .am-cover-box, .am-cover-box img { width: 104px; height: 104px; min-width: 104px; max-width: 104px; min-height: 104px; max-height: 104px; }
-  .am-grid { grid-template-columns: repeat(auto-fill, 104px); gap: 10px; }
+  :root { --player-h: 82px; }
+  .am-sidebar {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .am-sidebar::-webkit-scrollbar { display: none; }
+  .am-sidebar > .am-nav-list,
+  .am-sidebar > div:not(.am-pinned-box):not(.am-sidebar-top) { display: contents; }
+  .am-nav-list {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    gap: 4px;
+    overflow: visible;
+    padding: 0 !important;
+    border: 0 !important;
+  }
+  .am-nav-item {
+    min-height: 42px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    touch-action: manipulation;
+  }
+  .am-nav-item svg { width: 18px; height: 18px; }
+  .am-main { padding: 12px 12px calc(var(--player-h) + 20px); }
+  .am-page-title { font-size: clamp(24px, 7vw, 30px); }
+  .am-shelf-title { font-size: 18px; }
+  .am-shelf-arrows { display: none; }
+  .am-hscroll { gap: 12px; scroll-padding-inline: 12px; }
+  .am-grid { grid-template-columns: repeat(auto-fill, 122px); gap: 12px; justify-content: space-between; }
   .am-player-dock {
     grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 8px;
-    padding: 0 10px;
+    gap: 4px;
+    padding: 0 8px env(safe-area-inset-bottom);
+    height: calc(var(--player-h) + env(safe-area-inset-bottom));
   }
-  .am-now-art { width: 42px; height: 42px; }
-  .am-dock-center .am-scrubber-row, .am-volume-wrap { display: none; }
+  .am-now-art { width: 40px; height: 40px; }
+  .am-dock-left { gap: 7px; }
+  .am-now-title { font-size: 12px; }
+  .am-now-artist { font-size: 11px; }
+  .am-dock-center .am-scrubber-row,
+  .am-volume-wrap,
+  .am-player-right > .rb-dock:last-child,
+  .am-transport .rb-dock-slot:first-child,
+  .am-transport .rb-dock-slot:last-child { display: none; }
   .am-transport { gap: 4px; }
+  .am-transport .rb-dock-slot,
+  .am-player-right .rb-dock-slot { width: 40px !important; height: 40px !important; }
+  .am-transport .am-t-btn,
+  .am-player-right .am-t-btn { width: 40px; height: 40px; }
+  .am-transport .am-t-btn.play { width: 44px; height: 44px; }
+  .am-player-right { gap: 2px; }
+  .am-player-right .rb-dock { gap: 2px !important; }
+  .am-t-btn svg { width: 20px; height: 20px; }
+  .am-pill-progress { min-height: 8px; touch-action: pan-y; }
+  .am-btn, .am-chip, .browse-tile { touch-action: manipulation; }
+}
+
+@media (max-width: 360px) {
+  .am-player-right > .rb-dock:first-child .rb-dock-slot:nth-child(2) { display: none; }
+  .am-now-art { width: 34px; height: 34px; }
+  .am-dock-left { gap: 5px; }
+  .am-now-artist { display: none; }
+  .am-player-dock { gap: 2px; padding-inline: 6px; }
 }
 
 /* React Bits Micro & Animation Components (JellyRadio, PeekRating, PulseHeart, StarBorder) */

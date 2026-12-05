@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205w";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205x";
 import {
   Aurora,
   ClickSpark,
