@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import secrets
+import time
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
@@ -406,6 +407,10 @@ async def fetch_youtube_oembed_meta(video_id: str) -> tuple[str, str]:
     return "", ""
 
 
+_FALLBACK_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
+_FALLBACK_TTL_SEC = 1800
+
+
 async def resolve_fallback_audio(
     title: str = "",
     artist: str = "",
@@ -421,10 +426,15 @@ async def resolve_fallback_audio(
     if not clean_title:
         return None
     query = f"{clean_title} {clean_artist}".strip()
+    cache_key = query.lower()
+    now = time.time()
+    cached = _FALLBACK_CACHE.get(cache_key)
+    if cached and (now - cached[0]) < _FALLBACK_TTL_SEC:
+        return cached[1]
 
     async def _search_audius() -> dict[str, str] | None:
         try:
-            async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(4.5, connect=3.0)) as client:
                 r = await client.get(
                     "https://discoveryprovider.audius.co/v1/tracks/search",
                     params={"query": query, "app_name": "SimpPod", "limit": 3},
@@ -450,19 +460,22 @@ async def resolve_fallback_audio(
         return_exceptions=True,
     )
 
+    picked: dict[str, str] | None = None
     if isinstance(audius_hit, dict) and audius_hit.get("url"):
-        return audius_hit
-
-    if isinstance(apple_hits, list):
+        picked = audius_hit
+    elif isinstance(apple_hits, list):
         for tr in apple_hits:
             pu = (tr.get("previewUrl") or "").strip()
             if pu:
-                return {"url": pu, "mime": "audio/mp4", "source": "apple"}
-
-    if isinstance(deezer_res, dict):
+                picked = {"url": pu, "mime": "audio/mp4", "source": "apple"}
+                break
+    if not picked and isinstance(deezer_res, dict):
         for tr in deezer_res.get("tracks") or []:
             pu = (tr.get("previewUrl") or "").strip()
             if pu:
-                return {"url": pu, "mime": "audio/mpeg", "source": "deezer"}
+                picked = {"url": pu, "mime": "audio/mpeg", "source": "deezer"}
+                break
 
-    return None
+    if picked:
+        _FALLBACK_CACHE[cache_key] = (now, picked)
+    return picked

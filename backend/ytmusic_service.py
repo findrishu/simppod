@@ -531,22 +531,29 @@ async def get_ytm_lyrics(video_id: str) -> dict[str, Any] | None:
     return await asyncio.to_thread(_fetch)
 
 
+_BOT_BLOCKED_UNTIL = 0.0
+
+
 async def resolve_audio_stream(
     video_id: str,
     *,
     player_clients: tuple[str | None, ...] | None = None,
 ) -> dict[str, Any]:
     """Extract a playable YouTube audio stream, retrying alternate player clients."""
+    global _BOT_BLOCKED_UNTIL
     now = time.time()
     cached = _STREAM_CACHE.get(video_id)
     if player_clients is None and cached and (now - cached[0]) < _STREAM_TTL_SEC:
         return cached[1]
 
+    cookiefile = get_ytdlp_cookiefile()
+    if os.environ.get("VERCEL") == "1" and not cookiefile and now < _BOT_BLOCKED_UNTIL:
+        raise RuntimeError("YouTube requires cookies on serverless IP; using catalog fallback")
+
     def _extract() -> dict[str, Any]:
-        # Try yt-dlp's default clients first; they track YouTube changes.
+        global _BOT_BLOCKED_UNTIL
         last_error: Exception | None = None
         info = None
-        cookiefile = get_ytdlp_cookiefile()
         for player_client in player_clients or ("tv_embedded", "android_vr", "web_embedded", None):
             opts: dict[str, Any] = {
                 "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
@@ -565,9 +572,15 @@ async def resolve_audio_stream(
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
                 if info and (info.get("url") or info.get("requested_formats")):
+                    _BOT_BLOCKED_UNTIL = 0.0
                     break
             except Exception as exc:
                 last_error = exc
+                msg = str(exc).lower()
+                if not cookiefile and ("not a bot" in msg or "sign in to confirm" in msg):
+                    if os.environ.get("VERCEL") == "1":
+                        _BOT_BLOCKED_UNTIL = time.time() + 180.0
+                    break
         if not info:
             if last_error:
                 raise last_error
