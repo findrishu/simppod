@@ -554,9 +554,9 @@ async def resolve_audio_stream(
         global _BOT_BLOCKED_UNTIL
         last_error: Exception | None = None
         info = None
-        for player_client in player_clients or ("tv_embedded", "android_vr", "web_embedded", None):
+        for player_client in player_clients or ("android_vr", None, "tv_embedded"):
             opts: dict[str, Any] = {
-                "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+                "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio[protocol^=http]/bestaudio/best",
                 "quiet": True,
                 "no_warnings": True,
                 "noplaylist": True,
@@ -570,8 +570,10 @@ async def resolve_audio_stream(
                 opts["extractor_args"] = {"youtube": {"player_client": [player_client]}}
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
-                if info and (info.get("url") or info.get("requested_formats")):
+                    cand = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+                cand_url = (cand or {}).get("url") or (((cand or {}).get("requested_formats") or [{}])[-1].get("url"))
+                if cand and cand_url and "manifest.googlevideo.com" not in cand_url:
+                    info = cand
                     _BOT_BLOCKED_UNTIL = 0.0
                     break
             except Exception as exc:

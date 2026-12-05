@@ -456,7 +456,7 @@ async def api_stream(
                 client = None
                 if upstream_status_retry := (attempt == 0):
                     info = await ytmusic_service.resolve_audio_stream(
-                        video_id, player_clients=("android_vr", "tv_embedded", None)
+                        video_id, player_clients=(None, "tv_embedded")
                     )
         except Exception as exc:
             last_exc = exc
