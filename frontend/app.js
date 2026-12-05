@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ae";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205af";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205ae";
+} from "/static/reactbits.js?v=20261205af";
 
 const { useState, useEffect, useRef, useCallback } = React;
 const html = htm.bind(React.createElement);
@@ -236,8 +236,11 @@ function App() {
   const [pinnedItems, setPinnedItems] = useState(() => JSON.parse(localStorage.getItem("simppod_pinned") || "[]"));
   const [savedAlbums, setSavedAlbums] = useState(() => JSON.parse(localStorage.getItem("simppod_albums") || "[]"));
   const [localTracks, setLocalTracks] = useState([]);
-  const [offlineTracks, setOfflineTracks] = useState([]);
+  const [offlineTracks, setOfflineTracks] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("simppod_device_offline_v1") || "[]"); } catch { return []; }
+  });
   const [offlineBytes, setOfflineBytes] = useState(0);
+  const offlineBlobUrlRef = useRef(null);
   const [downloadingKeys, setDownloadingKeys] = useState({});
   const [appVersion, setAppVersion] = useState("1.1.0");
   const [lanUrls, setLanUrls] = useState([]);
@@ -517,25 +520,37 @@ function App() {
   }, [navigateTo]);
 
   const loadOfflineTracks = useCallback(async () => {
+    let deviceList = [];
+    try { deviceList = JSON.parse(localStorage.getItem("simppod_device_offline_v1") || "[]"); } catch {}
     try {
       const r = await fetch("/api/offline/tracks");
       if (r.ok) {
         const d = await r.json();
-        setOfflineTracks(d.tracks || []);
-        setOfflineBytes(d.totalBytes || 0);
+        const serverList = d.tracks || [];
+        const byKey = new Map();
+        for (const t of deviceList) byKey.set(t.videoId || t.title, t);
+        for (const t of serverList) byKey.set(t.videoId || t.title, { ...(byKey.get(t.videoId || t.title) || {}), ...t });
+        const merged = Array.from(byKey.values());
+        const bytes = merged.reduce((acc, t) => acc + Number(t.fileSize || 0), 0);
+        setOfflineTracks(merged);
+        setOfflineBytes(bytes || d.totalBytes || 0);
+        return;
       }
     } catch {}
+    setOfflineTracks(deviceList);
+    setOfflineBytes(deviceList.reduce((acc, t) => acc + Number(t.fileSize || 0), 0));
   }, []);
 
   const offlineKey = (tr) => tr?.videoId || `${tr?.title || ""}|${tr?.artist || ""}`;
-  const isDownloaded = (tr) => Boolean(tr?.videoId && offlineTracks.some((x) => x.videoId === tr.videoId));
+  const isDownloaded = (tr) => Boolean(tr && offlineTracks.some((x) => (tr.videoId && x.videoId === tr.videoId) || (x.title === tr.title && x.artist === tr.artist)));
 
   const downloadTrackOffline = useCallback(async (tr) => {
     if (!tr || tr.source === "local") return;
     const key = offlineKey(tr);
     if (downloadingKeys[key]) return;
     setDownloadingKeys((p) => ({ ...p, [key]: true }));
-    showToast(`Downloading: ${tr.title}`);
+    showToast(`Downloading offline: ${tr.title}`);
+    let savedRecord = null;
     try {
       const r = await fetch("/api/offline/download", {
         method: "POST",
@@ -550,14 +565,47 @@ function App() {
           thumbnail: tr.thumbnail || "",
         }),
       });
-      if (r.ok) {
+      if (r.ok) savedRecord = (await r.json()).track;
+    } catch {}
+
+    // Also store playable full audio blob directly in device/phone CacheStorage for offline use anywhere
+    const targetVid = savedRecord?.videoId || tr.videoId || "fallback";
+    let deviceSize = savedRecord?.fileSize || 0;
+    try {
+      if ("caches" in window && targetVid !== "fallback") {
+        const streamRes = await fetch(`/api/stream/${encodeURIComponent(targetVid)}?title=${encodeURIComponent(tr.title || "")}&artist=${encodeURIComponent(tr.artist || "")}`);
+        if (streamRes.ok) {
+          const blob = await streamRes.clone().blob();
+          if (blob.size > 50000) {
+            deviceSize = Math.max(deviceSize, blob.size);
+            const cache = await caches.open("simppod-offline-audio-v1");
+            await cache.put(`/offline-audio/${encodeURIComponent(targetVid)}`, new Response(blob, {
+              headers: { "Content-Type": blob.type || "audio/mp4" },
+            }));
+          }
+        }
+      }
+      if (savedRecord || deviceSize > 50000) {
+        const entry = {
+          ...(savedRecord || tr),
+          videoId: targetVid,
+          fileSize: deviceSize,
+          deviceCached: deviceSize > 50000,
+        };
+        const prev = JSON.parse(localStorage.getItem("simppod_device_offline_v1") || "[]").filter((x) => x.videoId !== targetVid);
+        localStorage.setItem("simppod_device_offline_v1", JSON.stringify([entry, ...prev]));
         await loadOfflineTracks();
         showToast(`Saved offline: ${tr.title}`);
       } else {
         showToast("Download failed");
       }
     } catch {
-      showToast("Download failed");
+      if (savedRecord) {
+        await loadOfflineTracks();
+        showToast(`Saved offline: ${tr.title}`);
+      } else {
+        showToast("Download failed");
+      }
     } finally {
       setDownloadingKeys((p) => { const n = { ...p }; delete n[key]; return n; });
     }
@@ -565,7 +613,15 @@ function App() {
 
   const removeOfflineTrack = useCallback(async (videoId) => {
     if (!videoId) return;
-    await fetch(`/api/offline/${encodeURIComponent(videoId)}`, { method: "DELETE" });
+    try { await fetch(`/api/offline/${encodeURIComponent(videoId)}`, { method: "DELETE" }); } catch {}
+    try {
+      if ("caches" in window) {
+        const cache = await caches.open("simppod-offline-audio-v1");
+        await cache.delete(`/offline-audio/${encodeURIComponent(videoId)}`);
+      }
+      const prev = JSON.parse(localStorage.getItem("simppod_device_offline_v1") || "[]").filter((x) => x.videoId !== videoId);
+      localStorage.setItem("simppod_device_offline_v1", JSON.stringify(prev));
+    } catch {}
     await loadOfflineTracks();
     showToast("Removed offline song");
   }, [loadOfflineTracks, showToast]);
@@ -787,7 +843,23 @@ function App() {
     lastSkippedUuidRef.current = null;
     completedLoggedRef.current = false;
 
+    if (offlineBlobUrlRef.current) {
+      try { URL.revokeObjectURL(offlineBlobUrlRef.current); } catch {}
+      offlineBlobUrlRef.current = null;
+    }
+
     let src = playable.source === "local" ? playable.objectUrl : "";
+    if (!src && playable.videoId && "caches" in window) {
+      try {
+        const cache = await caches.open("simppod-offline-audio-v1");
+        const cachedResp = await cache.match(`/offline-audio/${encodeURIComponent(playable.videoId)}`);
+        if (cachedResp) {
+          const blobUrl = URL.createObjectURL(await cachedResp.blob());
+          offlineBlobUrlRef.current = blobUrl;
+          src = blobUrl;
+        }
+      } catch {}
+    }
     if (!src) {
       const qs = new URLSearchParams({
         title: playable.title || "",

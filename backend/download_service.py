@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import yt_dlp
 
-from .ytmusic_service import _JS_RUNTIMES, get_ytdlp_cookiefile
+from .ytmusic_service import DEFAULT_PLAYER_CLIENTS, _JS_RUNTIMES, get_ytdlp_cookiefile
 
 from . import db
 
@@ -44,31 +44,49 @@ def _download_audio_sync(video_id: str) -> tuple[Path, str, int]:
             return existing, _MIME_MAP[existing.suffix.lower()], existing.stat().st_size
 
     outtmpl = str(downloads_dir / f"{safe}.%(ext)s")
-    opts = {
-        "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
-        "outtmpl": outtmpl,
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "nocheckcertificate": True,
-    }
-    if _JS_RUNTIMES:
-        opts["js_runtimes"] = _JS_RUNTIMES
     cookiefile = get_ytdlp_cookiefile()
-    if cookiefile:
-        opts["cookiefile"] = cookiefile
     url = f"https://www.youtube.com/watch?v={video_id}"
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        ext = (info or {}).get("ext") or "m4a"
-        target = downloads_dir / f"{safe}.{ext}"
-        if not target.exists():
-            matches = [p for p in downloads_dir.glob(f"{safe}.*") if p.suffix.lower() in _MIME_MAP]
-            if not matches:
-                raise FileNotFoundError(f"Downloaded file missing for {video_id}")
-            target = matches[0]
-        mime = _MIME_MAP.get(target.suffix.lower()) or mimetypes.guess_type(str(target))[0] or "audio/mp4"
-        return target, mime, target.stat().st_size
+    last_exc: Exception | None = None
+    info: dict[str, Any] | None = None
+
+    for player_client in DEFAULT_PLAYER_CLIENTS:
+        opts: dict[str, Any] = {
+            "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+            "outtmpl": outtmpl,
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "nocheckcertificate": True,
+        }
+        if _JS_RUNTIMES:
+            opts["js_runtimes"] = _JS_RUNTIMES
+        if cookiefile:
+            opts["cookiefile"] = cookiefile
+        if player_client:
+            opts["extractor_args"] = {"youtube": {"player_client": [player_client]}}
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+            matches = [p for p in downloads_dir.glob(f"{safe}.*") if p.suffix.lower() in _MIME_MAP and p.stat().st_size > 0]
+            if matches:
+                break
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc).lower()
+            if not cookiefile and ("not a bot" in msg or "sign in to confirm" in msg):
+                raise
+
+    ext = (info or {}).get("ext") or "m4a"
+    target = downloads_dir / f"{safe}.{ext}"
+    if not target.exists() or target.stat().st_size == 0:
+        matches = [p for p in downloads_dir.glob(f"{safe}.*") if p.suffix.lower() in _MIME_MAP and p.stat().st_size > 0]
+        if not matches:
+            if last_exc:
+                raise last_exc
+            raise FileNotFoundError(f"Downloaded file missing for {video_id}")
+        target = matches[0]
+    mime = _MIME_MAP.get(target.suffix.lower()) or mimetypes.guess_type(str(target))[0] or "audio/mp4"
+    return target, mime, target.stat().st_size
 
 
 async def _cache_cover(video_id: str, thumb_url: str) -> str:
