@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ap";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205aq";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205ap";
+} from "/static/reactbits.js?v=20261205aq";
 
 const encodeRoomShare = (room) => {
   if (!room?.roomId) return "";
@@ -204,7 +204,7 @@ function ShelfRow({ title, items, onItemClick }) {
         ${items.map((item, i) => html`
           <button key=${item.videoId || item.browseId || item.playlistId || item.itunesId || i} class="am-card" onClick=${() => onItemClick(item, i)}>
             <div class="am-cover-box">
-              <img src=${item.thumbnail || FALLBACK_ART} alt="" loading="lazy" />
+              <img src=${item.thumbnail || FALLBACK_ART} alt="" loading="lazy" decoding="async" />
               <span class="am-card-play">▶</span>
             </div>
             <div class="am-card-title">${item.title}</div>
@@ -324,7 +324,7 @@ function App() {
   const offlineBlobUrlRef = useRef(null);
   const offlineThumbUrlRef = useRef(null);
   const [downloadingKeys, setDownloadingKeys] = useState({});
-  const [appVersion, setAppVersion] = useState("1.2.6");
+  const [appVersion, setAppVersion] = useState("1.2.7");
   const [lanUrls, setLanUrls] = useState([]);
   const [adsConfig, setAdsConfig] = useState(null);
   const [siteConfig, setSiteConfig] = useState(null);
@@ -448,18 +448,18 @@ function App() {
     } catch {}
   }, [view]);
 
-  // GSAP subtle entrance (skip on low-power mobile devices for zero-lag tab switching)
+  // GSAP subtle entrance (skip on mobile/WebView & avoid opacity flashes on cover art updates)
   useEffect(() => {
-    if (!window.gsap || isLowPowerDevice) return;
-    const targets = document.querySelectorAll(".am-card, .am-track-row, .browse-tile");
+    if (!window.gsap || isMobileViewport || isLowPowerDevice) return;
+    const targets = document.querySelectorAll(".am-track-row, .browse-tile");
     if (targets.length) {
       gsap.fromTo(
-        Array.from(targets).slice(0, 18),
-        { y: 8, opacity: 0 },
-        { y: 0, opacity: 1, duration: 0.28, stagger: 0.015, ease: "power2.out", clearProps: "transform" }
+        Array.from(targets).slice(0, 14),
+        { y: 6 },
+        { y: 0, duration: 0.22, stagger: 0.012, ease: "power2.out", clearProps: "transform" }
       );
     }
-  }, [view, rankedCharts, searchData, sharedPlaylists]);
+  }, [view]);
 
   useEffect(() => {
     if (audioRef.current && !dspRef.current) {
@@ -534,14 +534,14 @@ function App() {
         beatSignalRef.current = { isBeat: false, pulse: 0, bass: 0, energy: 0 };
         return;
       }
-      // Throttle visual beat updates to ~20fps on mobile to keep scrolling smooth on low-end GPUs
-      if (isMobileViewport && (now - lastBeatTick) < 48) {
+      // Throttle visual beat updates on mobile & avoid heavy DOM layer scaling while lyrics/mobile active
+      if (isMobileViewport && (now - lastBeatTick) < 60) {
         return;
       }
       lastBeatTick = now;
       const { isBeat, pulse, bass, energy } = dspRef.current.detectBeat();
-      beatSignalRef.current = beatPulseOn ? { isBeat, pulse, bass, energy: energy || 0 } : { isBeat: false, pulse: 0, bass: 0, energy: 0 };
-      if (beatPulseOn) {
+      beatSignalRef.current = (beatPulseOn && !showFull) ? { isBeat, pulse, bass, energy: energy || 0 } : { isBeat: false, pulse: 0, bass: 0, energy: 0 };
+      if (beatPulseOn && !showFull && !isMobileViewport) {
         if (scaleOrb1) scaleOrb1(1 + pulse * 0.34);
         if (scaleOrb2) scaleOrb2(1 + (bass || pulse * 0.7) * 0.3);
         if (scaleOrb3) scaleOrb3(1 + ((energy || pulse) * 0.28));
@@ -550,7 +550,6 @@ function App() {
         if (scaleAdaptive && theme === "adaptive") scaleAdaptive(1.02 + pulse * 0.08);
         if (scaleGold && theme === "goldfish") scaleGold(1 + pulse * 0.04);
         if (scaleVerd && theme === "verdant") scaleVerd(1 + pulse * 0.04);
-        if (scaleArt && showFull) scaleArt(1 + pulse * 0.045);
       }
     };
     rafId = requestAnimationFrame(tick);
@@ -1584,7 +1583,7 @@ function App() {
         <video ref=${verdantVidRef} class="theme-video-bg theme-video-verdant" src=${theme === "verdant" ? "/videos/theme-verdant.mp4" : undefined} muted loop playsInline preload="none" />
         <div class="theme-video-scrim"></div>
         <div ref=${adaptiveBgRef} class="adaptive-art-bg" style=${{ backgroundImage: currentTrack?.thumbnail ? `url('${currentTrack.thumbnail}')` : "none" }}></div>
-        ${(theme === "adaptive" || activeCustomTheme?.shader === "aurora") && html`
+        ${!showFull && (theme === "adaptive" || activeCustomTheme?.shader === "aurora") && html`
           <${Aurora}
             colorStops=${[activeCustomTheme?.accent || adaptivePalette[0], adaptivePalette[1], adaptivePalette[2] || "#38bdf8"]}
             amplitude=${0.95}
@@ -1597,7 +1596,7 @@ function App() {
             beatSignalRef=${beatSignalRef}
           />
         `}
-        ${(theme === "ascii" || activeCustomTheme?.shader === "ascii") && html`
+        ${!showFull && (theme === "ascii" || activeCustomTheme?.shader === "ascii") && html`
           <${GradientASCII}
             colors=${[activeCustomTheme?.accent || adaptivePalette[0], "#f6f8ff", adaptivePalette[1], "#38bdf8"]}
             shape="horizon"
@@ -1614,7 +1613,7 @@ function App() {
             beatSignalRef=${beatSignalRef}
           />
         `}
-        ${(theme === "rays" || activeCustomTheme?.shader === "rays") && html`
+        ${!showFull && (theme === "rays" || activeCustomTheme?.shader === "rays") && html`
           <${LightRays}
             raysOrigin="top-center"
             raysColor=${activeCustomTheme?.accent || adaptivePalette[0]}

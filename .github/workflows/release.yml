@@ -20,6 +20,31 @@ jobs:
           pip install -r requirements.txt
           python -m unittest discover -s tests -v
 
+  ensure-android-keystore:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+      - uses: actions/cache@v4
+        id: ks-cache
+        with:
+          path: ~/.simppod
+          key: simppod-android-keystore-v1
+      - name: Initialize persistent release keystore if missing
+        if: steps.ks-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.simppod
+          keytool -genkeypair -v \
+            -keystore ~/.simppod/release.keystore \
+            -alias simppod \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass simppodRelease2026 \
+            -keypass simppodRelease2026 \
+            -dname "CN=SimpPod, OU=Release, O=SimpPod, L=Global, ST=NA, C=IN"
+
   build-windows:
     needs: test
     if: startsWith(github.ref, 'refs/tags/v')
@@ -57,6 +82,35 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - uses: actions/cache/restore@v4
+        id: ks-restore
+        with:
+          path: ~/.simppod
+          key: simppod-android-keystore-v1
+      - name: Prepare Release Signing Keystore
+        run: |
+          if [ -n "${{ secrets.SIMPPOD_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.SIMPPOD_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "SIMPPOD_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+            echo "SIMPPOD_KEYSTORE_PASS=${{ secrets.SIMPPOD_KEYSTORE_PASS }}" >> "$GITHUB_ENV"
+            echo "SIMPPOD_KEY_ALIAS=${{ secrets.SIMPPOD_KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "SIMPPOD_KEY_PASS=${{ secrets.SIMPPOD_KEY_PASS }}" >> "$GITHUB_ENV"
+          else
+            if [ ! -f ~/.simppod/release.keystore ]; then
+              mkdir -p ~/.simppod
+              keytool -genkeypair -v \
+                -keystore ~/.simppod/release.keystore \
+                -alias simppod \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass simppodRelease2026 \
+                -keypass simppodRelease2026 \
+                -dname "CN=SimpPod, OU=Release, O=SimpPod, L=Global, ST=NA, C=IN"
+            fi
+            echo "SIMPPOD_KEYSTORE_PATH=$HOME/.simppod/release.keystore" >> "$GITHUB_ENV"
+            echo "SIMPPOD_KEYSTORE_PASS=simppodRelease2026" >> "$GITHUB_ENV"
+            echo "SIMPPOD_KEY_ALIAS=simppod" >> "$GITHUB_ENV"
+            echo "SIMPPOD_KEY_PASS=simppodRelease2026" >> "$GITHUB_ENV"
+          fi
       - name: Build Android APK
         run: |
           gradle -p android assembleRelease --no-daemon || gradle -p android assembleRelease --no-daemon

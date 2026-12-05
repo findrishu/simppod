@@ -80,7 +80,9 @@ class MainActivity : AppCompatActivity() {
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -223,10 +225,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         ContextCompat.startForegroundService(this@MainActivity, svcIntent)
                     } else {
-                        val stopIntent = Intent(this@MainActivity, PlaybackService::class.java).apply {
-                            action = PlaybackService.ACTION_STOP
-                        }
-                        startService(stopIntent)
+                        stopService(Intent(this@MainActivity, PlaybackService::class.java))
                     }
                 } catch (_: Exception) {
                 }

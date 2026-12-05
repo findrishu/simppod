@@ -34,10 +34,26 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("SIMPPOD_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+            ?: file("../release.keystore").takeIf { it.exists() }?.absolutePath
+        val ksPass = System.getenv("SIMPPOD_KEYSTORE_PASS")?.takeIf { it.isNotBlank() }
+        val ksAlias = System.getenv("SIMPPOD_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+        val ksKeyPass = System.getenv("SIMPPOD_KEY_PASS")?.takeIf { it.isNotBlank() } ?: ksPass
+        if (ksPath != null && ksPass != null && ksAlias != null && ksKeyPass != null && file(ksPath).exists()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = ksAlias
+                keyPassword = ksKeyPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         debug {
             isMinifyEnabled = false
