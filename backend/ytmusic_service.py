@@ -498,22 +498,40 @@ async def get_ytm_lyrics(video_id: str) -> dict[str, Any] | None:
 
 
 async def resolve_audio_stream(video_id: str) -> dict[str, Any]:
-    """Extract direct playable audio stream URL and headers using yt-dlp (cached)."""
+    """Extract a playable YouTube audio stream, retrying alternate player clients."""
     now = time.time()
     cached = _STREAM_CACHE.get(video_id)
     if cached and (now - cached[0]) < _STREAM_TTL_SEC:
         return cached[1]
 
     def _extract() -> dict[str, Any]:
-        opts = {
-            "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-            "skip_download": True,
-        }
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+        # YouTube increasingly challenges the default web client on serverless
+        # hosts. The embedded TV client often still exposes an audio-only format.
+        # Keep the default client as a final fallback for videos that only expose
+        # formats through the regular web player.
+        last_error: Exception | None = None
+        info = None
+        for player_client in ("tv_embedded", "android_vr", None):
+            opts = {
+                "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+                "quiet": True,
+                "no_warnings": True,
+                "noplaylist": True,
+                "skip_download": True,
+            }
+            if player_client:
+                opts["extractor_args"] = {"youtube": {"player_client": [player_client]}}
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+                if info and (info.get("url") or info.get("requested_formats")):
+                    break
+            except Exception as exc:
+                last_error = exc
+        if not info:
+            if last_error:
+                raise last_error
+            raise RuntimeError("YouTube did not return a playable audio format")
         stream_url = info.get("url")
         if not stream_url and info.get("requested_formats"):
             stream_url = info["requested_formats"][-1].get("url")
