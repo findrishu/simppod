@@ -6,7 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from unittest.mock import AsyncMock
 
+import httpx
 from fastapi.testclient import TestClient
 
 from backend import db, download_service, extras_service, ml_recommender, playlist_sync, ytmusic_service
@@ -85,6 +87,43 @@ class SimpPodApiTests(unittest.TestCase):
             json={"serverUrl": "ftp://bad", "username": "u", "password": "p", "query": ""},
         )
         self.assertEqual(r.status_code, 400)
+
+    def test_audio_stream_preserves_single_valid_content_type(self) -> None:
+        transport = httpx.MockTransport(
+            lambda _request: httpx.Response(
+                206,
+                headers={
+                    "Content-Type": "audio/mp4",
+                    "Content-Length": "12",
+                    "Content-Range": "bytes 0-11/100",
+                    "Accept-Ranges": "bytes",
+                },
+                content=b"test-audio!!",
+            )
+        )
+        async_client = httpx.AsyncClient
+        client_factory = lambda *_args, **_kwargs: async_client(transport=transport)
+        with (
+            mock.patch.object(download_service, "resolve_local_audio_file", return_value=None),
+            mock.patch.object(
+                ytmusic_service,
+                "resolve_audio_stream",
+                new=AsyncMock(
+                    return_value={
+                        "url": "https://audio.example/track",
+                        "mime": "audio/mp4",
+                        "http_headers": {"User-Agent": "test"},
+                    }
+                ),
+            ),
+            mock.patch("backend.main.httpx.AsyncClient", side_effect=client_factory),
+        ):
+            response = self.client.get("/api/stream/test-video", headers={"Range": "bytes=0-11"})
+
+        self.assertEqual(response.status_code, 206)
+        self.assertEqual(response.headers.get_list("content-type"), ["audio/mp4"])
+        self.assertEqual(response.headers.get("content-range"), "bytes 0-11/100")
+        self.assertEqual(response.content, b"test-audio!!")
 
     def test_hd_thumbnail_upgrade_and_sync_parser(self) -> None:
         u1 = ytmusic_service._upgrade_thumb_url("https://yt3.googleusercontent.com/abc=w120-h120-l90-rj")

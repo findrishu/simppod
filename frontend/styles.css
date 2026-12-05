@@ -275,6 +275,30 @@ html, body {
   transition: background-color 0.45s ease, color 0.3s ease;
 }
 
+#root::after {
+  content: "";
+  position: fixed;
+  z-index: 999;
+  top: 50%;
+  right: max(10px, env(safe-area-inset-right));
+  width: 3px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 12px var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scaleY(0.55);
+}
+#root.sp-scroll-feedback::after { animation: spScrollFeedbackPulse 190ms ease-out both; }
+@keyframes spScrollFeedbackPulse {
+  22% { opacity: 0.9; transform: translateY(-50%) scaleY(1); }
+  100% { opacity: 0; transform: translateY(-50%) scaleY(0.55); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #root.sp-scroll-feedback::after { animation-duration: 1ms; }
+}
+
 button, input, textarea, select { font-family: inherit; color: inherit; }
 button { cursor: pointer; }
 .mono { font-family: var(--font-mono); }

@@ -442,7 +442,11 @@ async def api_stream(video_id: str, request: Request):
     passthrough = {}
     for h in ("content-type", "content-length", "content-range", "accept-ranges"):
         if h in upstream.headers:
-            passthrough[h] = upstream.headers[h]
+            # Normalize names before adding defaults below. HTTP header names are
+            # case-insensitive, but dict keys are not; preserving lowercase here
+            # and then setting "Content-Type" created duplicate invalid MIME
+            # headers (for example: "audio/mp4, audio/mp4") in the response.
+            passthrough[h.title()] = upstream.headers[h]
     passthrough.setdefault("Content-Type", info.get("mime", "audio/mp4"))
     passthrough.setdefault("Accept-Ranges", "bytes")
     passthrough["Access-Control-Allow-Origin"] = "*"

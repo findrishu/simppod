@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205y";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205m";
 import {
   Aurora,
   ClickSpark,
@@ -622,6 +622,65 @@ function App() {
     };
   }, [isPlaying]);
 
+  // Give tactile feedback where supported and a visual pulse on every device.
+  useEffect(() => {
+    const canVibrate = typeof navigator.vibrate === "function";
+    let touching = false;
+    let releaseTimer = 0;
+    let feedbackTimer = 0;
+    let lastPulseAt = 0;
+    const positions = new WeakMap();
+    const positionOf = (node) => ({ left: node.scrollLeft || 0, top: node.scrollTop || 0 });
+    const remember = (node) => { if (node) positions.set(node, positionOf(node)); };
+    const onTouchStart = (event) => {
+      touching = true;
+      window.clearTimeout(releaseTimer);
+      const target = event.target?.nodeType === 1 ? event.target : null;
+      remember(target?.closest(".am-hscroll, .am-lyrics-scroll, .am-main, .am-sidebar"));
+      remember(document.scrollingElement);
+    };
+    const onTouchEnd = () => {
+      window.clearTimeout(releaseTimer);
+      releaseTimer = window.setTimeout(() => { touching = false; }, 140);
+    };
+    const onScroll = (event) => {
+      if (!touching || !event.isTrusted) return;
+      const node = event.target?.nodeType === 9 ? event.target.scrollingElement : event.target;
+      if (!node || typeof node.scrollTop !== "number") return;
+      const next = positionOf(node);
+      const previous = positions.get(node);
+      positions.set(node, next);
+      if (!previous || Math.hypot(next.left - previous.left, next.top - previous.top) < 64) return;
+      const now = performance.now();
+      if (now - lastPulseAt < 150) return;
+      lastPulseAt = now;
+      const root = document.getElementById("root");
+      if (root) {
+        root.classList.remove("sp-scroll-feedback");
+        void root.offsetWidth;
+        root.classList.add("sp-scroll-feedback");
+        window.clearTimeout(feedbackTimer);
+        feedbackTimer = window.setTimeout(() => root.classList.remove("sp-scroll-feedback"), 190);
+      }
+      if (canVibrate) {
+        try { navigator.vibrate(7); } catch {}
+      }
+    };
+    document.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
+    document.addEventListener("touchend", onTouchEnd, { capture: true, passive: true });
+    document.addEventListener("touchcancel", onTouchEnd, { capture: true, passive: true });
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => {
+      window.clearTimeout(releaseTimer);
+      window.clearTimeout(feedbackTimer);
+      document.getElementById("root")?.classList.remove("sp-scroll-feedback");
+      document.removeEventListener("touchstart", onTouchStart, true);
+      document.removeEventListener("touchend", onTouchEnd, true);
+      document.removeEventListener("touchcancel", onTouchEnd, true);
+      document.removeEventListener("scroll", onScroll, true);
+    };
+  }, []);
+
   useEffect(() => {
     loadHomeAndMl();
     loadOfflineTracks();
@@ -710,7 +769,11 @@ function App() {
       : playable.videoId
       ? `/api/stream/${encodeURIComponent(playable.videoId)}`
       : playable.previewUrl;
-    if (!src) return;
+    if (!src) {
+      setIsPlaying(false);
+      showToast("No playable audio was found for this track.");
+      return;
+    }
 
     audioRef.current.src = src;
     audioRef.current.playbackRate = dspRef.current?.state.speed || 1.0;
@@ -721,8 +784,8 @@ function App() {
     } catch (err) {
       setIsPlaying(false);
       showToast(err?.name === "NotAllowedError"
-        ? "Tap Play to allow audio playback on this device."
-        : "This track could not start. Tap Play to retry or choose another track.");
+        ? "Tap Play again to allow audio playback on this device."
+        : "Audio could not start. Check your connection and try another track.");
     }
 
     if (isRoomHost && activeRoom?.roomId && !syncingRemoteRef.current) {
@@ -1043,6 +1106,12 @@ function App() {
         preload="auto"
         onPlay=${() => setIsPlaying(true)}
         onPause=${() => setIsPlaying(false)}
+        onError=${() => {
+          const mediaError = audioRef.current?.error;
+          if (!mediaError || !currentTrack) return;
+          setIsPlaying(false);
+          showToast(`Audio stream failed (error ${mediaError.code}). Try another track.`);
+        }}
         onEnded=${() => playNext(true)}
         onTimeUpdate=${onTimeUpdate}
       />
