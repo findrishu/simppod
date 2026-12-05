@@ -39,6 +39,7 @@ Running SimpPod on your own PC streams directly over your home/ISP internet — 
 ### 1-Click Launch (Recommended for PC)
 1. Install **Python 3.10+** (check **"Add Python to PATH"**).
 2. Double-click **[`SimpPod.bat`](SimpPod.bat)** — first launch automatically creates `.venv`, installs dependencies from `requirements.txt`, starts FastAPI locally, and opens SimpPod in a standalone desktop window.
+3. **1-Click Public HTTPS Link (`SimpPod-Public-Host.bat`)**: Double-click **[`SimpPod-Public-Host.bat`](SimpPod-Public-Host.bat)** to launch SimpPod locally and automatically generate & copy an instant public `https://....trycloudflare.com/player` URL (full 3–5+ min audio everywhere on Phone Chrome, Android APK, or Broadcast friends — zero cookies required).
 
 ### Web / Wi-Fi LAN Server (`PC + Phone on Same Wi-Fi`)
 Run the development server in PowerShell:
