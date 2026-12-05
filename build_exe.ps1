@@ -14,7 +14,10 @@ if (Test-Path $venvPy) {
 }
 
 Write-Host "Ensuring PyInstaller & Pillow are installed..." -ForegroundColor Cyan
-& $pyExe -m pip install --quiet pyinstaller pillow
+& $pyExe -c "import PyInstaller, PIL" 2>$null
+if ($LASTEXITCODE -ne 0) {
+    & $pyExe -m pip install --quiet pyinstaller pillow
+}
 $denoBin = & $pyExe -c "import deno; print(deno.find_deno_bin())"
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $denoBin)) {
     Write-Error "Deno was not found. Install requirements.txt before building the EXE."
@@ -41,7 +44,10 @@ $commonArgs = @(
     "--hidden-import", "sklearn.utils._cython_blas",
     "--hidden-import", "sklearn.linear_model",
     "--hidden-import", "sklearn.feature_extraction.text",
-    "--hidden-import", "ytmusicapi",
+    "--hidden-import", "email.parser",
+    "--hidden-import", "email.policy",
+    "--collect-all", "ytmusicapi",
+    "--collect-data", "cryptography",
     "--hidden-import", "yt_dlp",
     "--hidden-import", "deno",
     "--collect-all", "yt_dlp_ejs",
