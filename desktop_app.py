@@ -60,12 +60,17 @@ def _find_app_browser() -> str | None:
 
 
 def main() -> None:
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
     host = os.environ.get("SIMPPOD_HOST", "0.0.0.0")
     port = _find_free_port(int(os.environ.get("SIMPPOD_PORT", "8000")))
     base_url = f"http://127.0.0.1:{port}"
     player_url = f"{base_url}/player"
 
-    config = uvicorn.Config(app, host=host, port=port, log_level="warning")
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning", log_config=None)
     server = uvicorn.Server(config)
 
     server_thread = threading.Thread(target=server.run, daemon=True)
