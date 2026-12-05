@@ -140,7 +140,7 @@ export class DspEngine {
     // 2b. Mid-Side Stereo Expander (L' = L + w*(L-R), R' = R - w*(L-R))
     this.stereoSplitter = this.ctx.createChannelSplitter(2);
     this.stereoMerger = this.ctx.createChannelMerger(2);
-    const widthAmt = ((this.state.stereoWidth ?? 1.0) - 1.0) * 0.6;
+    const widthAmt = ((this.state.stereoWidth ?? 1.0) - 1.0) * 0.35;
     this.midGain = this.ctx.createGain();
     this.midGain.gain.value = 1.0;
     this.sideGain = this.ctx.createGain();
@@ -318,7 +318,7 @@ export class DspEngine {
       this.trebleTone.gain.value = this.state.trebleDb || 0;
     }
     if (this.sideGain) {
-      this.sideGain.gain.value = ((this.state.stereoWidth ?? 1.0) - 1.0) * 0.6;
+      this.sideGain.gain.value = ((this.state.stereoWidth ?? 1.0) - 1.0) * 0.35;
     }
 
     if (this.delayNode && this.delayFeedback && this.delayWet) {

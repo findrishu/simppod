@@ -130,6 +130,15 @@ def init_db() -> None:
                 updated_at INTEGER NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS ad_metrics (
+                placement TEXT NOT NULL,
+                provider TEXT NOT NULL DEFAULT 'sponsor',
+                impressions INTEGER NOT NULL DEFAULT 0,
+                clicks INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (placement, provider)
+            );
+
             CREATE INDEX IF NOT EXISTS idx_play_history_video
                 ON play_history(video_id, played_at DESC);
             CREATE INDEX IF NOT EXISTS idx_shared_public
@@ -527,3 +536,36 @@ def delete_broadcast_room_db(room_id: str) -> bool:
     with _db_conn() as conn:
         cur = conn.execute("DELETE FROM broadcast_rooms WHERE LOWER(room_id) = LOWER(?)", (room_id,))
         return cur.rowcount > 0
+
+
+def record_ad_event(placement: str, event_type: str, provider: str = "sponsor") -> dict[str, Any]:
+    """Increment impression or click counts for a Broadcast/Chat ad placement."""
+    p = (placement or "broadcast_chat").strip()[:40]
+    prov = (provider or "sponsor").strip()[:30]
+    imp = 1 if event_type == "impression" else 0
+    clk = 1 if event_type == "click" else 0
+    now = int(time.time())
+    with _db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO ad_metrics (placement, provider, impressions, clicks, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(placement, provider) DO UPDATE SET
+                impressions = impressions + excluded.impressions,
+                clicks = clicks + excluded.clicks,
+                updated_at = excluded.updated_at
+            """,
+            (p, prov, imp, clk, now),
+        )
+        row = conn.execute(
+            "SELECT * FROM ad_metrics WHERE placement = ? AND provider = ?",
+            (p, prov),
+        ).fetchone()
+    return dict(row) if row else {"placement": p, "provider": prov, "impressions": imp, "clicks": clk}
+
+
+def get_ad_stats() -> list[dict[str, Any]]:
+    """Return aggregate Broadcast ad impressions and clicks."""
+    with _db_conn() as conn:
+        rows = conn.execute("SELECT placement, provider, impressions, clicks, updated_at FROM ad_metrics ORDER BY updated_at DESC").fetchall()
+    return [dict(r) for r in rows]

@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ac";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ae";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205ac";
+} from "/static/reactbits.js?v=20261205ae";
 
 const { useState, useEffect, useRef, useCallback } = React;
 const html = htm.bind(React.createElement);
@@ -239,8 +239,10 @@ function App() {
   const [offlineTracks, setOfflineTracks] = useState([]);
   const [offlineBytes, setOfflineBytes] = useState(0);
   const [downloadingKeys, setDownloadingKeys] = useState({});
-  const [appVersion, setAppVersion] = useState("1.0.0");
+  const [appVersion, setAppVersion] = useState("1.1.0");
   const [lanUrls, setLanUrls] = useState([]);
+  const [adsConfig, setAdsConfig] = useState(null);
+  const [updateInfo, setUpdateInfo] = useState(null);
   const [userRating, setUserRating] = useState(() => Number(localStorage.getItem("simppod_user_rating") || "0"));
   const [activeScene, setActiveScene] = useState("studio-reset");
   const [activeEqPreset, setActiveEqPreset] = useState(() => dspRef.current?.activePreset || "flat");
@@ -343,6 +345,12 @@ function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [themeMenuOpen]);
+
+  useEffect(() => {
+    try {
+      window.SimpPodAndroid?.setBroadcastActive?.(view === "broadcast");
+    } catch {}
+  }, [view]);
 
   // GSAP subtle entrance
   useEffect(() => {
@@ -705,6 +713,12 @@ function App() {
     fetch("/api/app/info").then((r) => r.ok ? r.json() : null).then((d) => {
       if (d?.version) setAppVersion(d.version);
       if (d?.lanUrls) setLanUrls(d.lanUrls);
+    }).catch(() => {});
+    fetch("/api/ads/config").then((r) => r.ok ? r.json() : null).then((d) => {
+      if (d) setAdsConfig(d);
+    }).catch(() => {});
+    fetch("/api/app/update-check").then((r) => r.ok ? r.json() : null).then((d) => {
+      if (d) setUpdateInfo(d);
     }).catch(() => {});
     const m = location.pathname.match(/^\/share\/([^/]+)/);
     const sid = m?.[1] || new URLSearchParams(location.search).get("share");
@@ -1254,6 +1268,19 @@ function App() {
           <!-- Minimal Top-Right Controls -->
           <div class="am-top-corner" style=${{ position: "relative" }}>
             ${!sidebarOpen && html`<button class="am-subtle-icon" style=${{ marginRight: "auto" }} onClick=${() => setSidebarOpen(true)} title="Show Sidebar">${Icon.sidebar}</button>`}
+            ${updateInfo?.updateAvailable && html`
+              <button
+                class="am-btn am-btn-sm am-btn-accent"
+                title="Download latest PC / Android update"
+                onClick=${() => {
+                  const isAndroid = /android/i.test(navigator.userAgent || "") || Boolean(window.SimpPodAndroid);
+                  const url = isAndroid ? (updateInfo.androidUrl || updateInfo.releaseUrl) : (updateInfo.windowsUrl || updateInfo.releaseUrl);
+                  if (url) window.open(url, "_blank");
+                }}
+              >
+                Update v${updateInfo.latestVersion}
+              </button>
+            `}
             <button class="am-btn am-btn-sm" onClick=${() => setThemeMenuOpen((o) => !o)} title="Appearance & Region">
               ${allThemes.find((t) => t.id === theme)?.label || "Rays"}
             </button>
@@ -1316,16 +1343,21 @@ function App() {
                     <option value="es">ES</option>
                   </select>
                 </div>
-                <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", marginTop: "8px", fontSize: "11px", color: "var(--text-secondary)" }}>
+                <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", marginTop: "8px", fontSize: "11px", color: "var(--text-secondary)", gap: "6px", flexWrap: "wrap" }}>
                   <span>v${appVersion}</span>
+                  ${Boolean(window.SimpPodAndroid?.openServerConfig) && html`
+                    <button class="am-btn am-btn-sm" onClick=${() => window.SimpPodAndroid.openServerConfig()}>Server URL</button>
+                  `}
                   <button class="am-btn am-btn-sm" onClick=${async () => {
                     const r = await fetch("/api/app/update-check");
                     const d = await r.json();
-                    if (d.updateAvailable && d.releaseUrl) {
-                      showToast(`Update v${d.latestVersion} available`);
-                      window.open(d.releaseUrl, "_blank");
+                    setUpdateInfo(d);
+                    if (d.updateAvailable) {
+                      const isAndroid = /android/i.test(navigator.userAgent || "") || Boolean(window.SimpPodAndroid);
+                      showToast(`Update v${d.latestVersion} ready`);
+                      window.open(isAndroid ? (d.androidUrl || d.releaseUrl) : (d.windowsUrl || d.releaseUrl), "_blank");
                     } else {
-                      showToast(d.configured ? `Up to date (v${d.currentVersion})` : `v${d.currentVersion} · Push tag to GitHub for releases`);
+                      showToast(`Up to date (v${d.currentVersion})`);
                     }
                   }}>Check Updates</button>
                 </div>
@@ -1842,6 +1874,7 @@ function App() {
                         `)}
                       </div>
                     ` : html`<div style=${{ fontSize: "13px", color: "var(--text-secondary)", padding: "12px 0" }}>No active rooms right now.</div>`}
+                    <${BroadcastAdSlot} placement="lobby" adsConfig=${adsConfig} />
                   </div>
                 </div>
               ` : html`
@@ -1951,6 +1984,7 @@ function App() {
                       <input class="am-input" value=${chatInput} onInput=${(e) => setChatInput(e.target.value)} placeholder="Message..." />
                       <button class="am-btn am-btn-accent" type="submit">Send</button>
                     </form>
+                    <${BroadcastAdSlot} placement="chat" adsConfig=${adsConfig} />
                   </div>
                 </div>
               `}
@@ -2408,6 +2442,102 @@ function App() {
       `}
       ${toastMsg && html`<div class="sp-toast">${toastMsg}</div>`}
     </${ClickSpark}>
+  `;
+}
+
+function BroadcastAdSlot({ placement = "chat", adsConfig }) {
+  const slotRef = useRef(null);
+  const trackedRef = useRef(false);
+
+  const enabled = adsConfig?.enabled !== false;
+  const sponsor = adsConfig?.sponsor;
+  const adsense = adsConfig?.adsense;
+  const slotId = placement === "lobby" ? adsense?.slotLobby : adsense?.slotChat;
+  const provider = adsConfig?.provider || (adsense ? "adsense" : sponsor ? "sponsor" : "ready");
+
+  useEffect(() => {
+    if (!enabled || !adsConfig || trackedRef.current) return;
+    if (!sponsor && !(adsense?.client && slotId)) return;
+    trackedRef.current = true;
+    fetch("/api/ads/event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ placement, eventType: "impression", provider }),
+    }).catch(() => {});
+  }, [enabled, adsConfig, sponsor, adsense, slotId, placement, provider]);
+
+  useEffect(() => {
+    if (!enabled || !adsense?.client || !slotId) return;
+    const scriptId = "simppod-adsense-sdk";
+    const pushUnit = () => {
+      try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch {}
+    };
+    if (!document.getElementById(scriptId)) {
+      const s = document.createElement("script");
+      s.id = scriptId;
+      s.async = true;
+      s.crossOrigin = "anonymous";
+      s.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(adsense.client)}`;
+      s.onload = pushUnit;
+      document.head.appendChild(s);
+    } else {
+      pushUnit();
+    }
+  }, [enabled, adsense?.client, slotId]);
+
+  if (!enabled || !adsConfig) return null;
+
+  if (adsense?.client && slotId) {
+    return html`
+      <div class="bc-ad-slot" ref=${slotRef}>
+        <div class="bc-ad-top"><span class="bc-ad-badge">Sponsored</span><span>Supports free music & rooms</span></div>
+        <ins
+          class="adsbygoogle"
+          style=${{ display: "block", minHeight: "64px" }}
+          data-ad-client=${adsense.client}
+          data-ad-slot=${slotId}
+          data-ad-format="auto"
+          data-full-width-responsive="true"
+        ></ins>
+      </div>
+    `;
+  }
+
+  if (sponsor?.url && sponsor?.title) {
+    return html`
+      <div class="bc-ad-slot">
+        <div class="bc-ad-top"><span class="bc-ad-badge">Sponsored</span><span>Partner</span></div>
+        <div class="bc-ad-body">
+          ${sponsor.image && html`<img class="bc-ad-thumb" src=${sponsor.image} alt="" />`}
+          <div style=${{ flex: "1", minWidth: "0" }}>
+            <div class="bc-ad-title">${sponsor.title}</div>
+            ${sponsor.text && html`<div class="bc-ad-text">${sponsor.text}</div>`}
+          </div>
+          <a
+            class="am-btn am-btn-sm am-btn-accent"
+            href=${sponsor.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick=${() => {
+              fetch("/api/ads/event", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ placement, eventType: "click", provider: "sponsor" }),
+              }).catch(() => {});
+            }}
+          >${sponsor.cta || "Open"}</a>
+        </div>
+      </div>
+    `;
+  }
+
+  return html`
+    <div class="bc-ad-slot">
+      <div class="bc-ad-top"><span class="bc-ad-badge">Ad Space</span><span>Broadcast & Chat Monetization Ready</span></div>
+      <div class="bc-ad-text">
+        Set <code>SIMPPOD_AD_CLIENT</code> + <code>SIMPPOD_AD_SLOT_CHAT</code> (AdSense), <code>SIMPPOD_ADMOB_BANNER_ID</code> (Android), or <code>SIMPPOD_SPONSOR_*</code> env vars to display live ads here.
+      </div>
+    </div>
   `;
 }
 

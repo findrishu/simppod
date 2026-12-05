@@ -23,3 +23,13 @@ Thumbs.db
 .vscode/
 .idea/
 .vercel/
+
+# External reference archives (keep local only; never push/bundle to Vercel)
+SimpMusic-dev/
+sonora-main/
+
+# Android Gradle build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

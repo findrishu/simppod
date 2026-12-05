@@ -446,7 +446,8 @@ async def resolve_fallback_candidates(
         return items
 
     artist_tokens = [tok for tok in _re.split(r"[^a-z0-9]+", clean_artist.lower()) if len(tok) >= 3]
-    wants_remix = any(w in raw_title.lower() for w in ("remix", "flip", "edit", "slowed"))
+    noise_tags = ("remix", "flip", "bootleg", "instrumental", "karaoke", "type beat", "cover", "mashup", "slowed")
+    allowed_noise = {tag for tag in noise_tags if tag in raw_title.lower()}
 
     async def _search_audius() -> dict[str, str] | None:
         try:
@@ -464,17 +465,22 @@ async def resolve_fallback_candidates(
                             continue
                         dur = int(tr.get("duration") or 0)
                         tr_title = (tr.get("title") or "").lower()
-                        user_name = ((tr.get("user") or {}).get("name") or "").lower()
+                        user_obj = tr.get("user") or {}
+                        user_name = (user_obj.get("name") or "").lower()
+                        user_handle = (user_obj.get("handle") or "").lower()
                         if not tid or (dur and dur < 60):
                             continue
                         if not (t_low in tr_title or tr_title in t_low):
                             continue
-                        hay = f"{tr_title} {user_name}"
-                        artist_ok = not artist_tokens or any(tok in hay for tok in artist_tokens)
+                        # Reject unofficial DJ flips, instrumentals, covers, and remixes unless requested
+                        if any(tag in tr_title and tag not in allowed_noise for tag in noise_tags):
+                            continue
+                        # Require uploader profile itself to match requested artist so random bootlegs don't match
+                        uploader_hay = f"{user_name} {user_handle}"
+                        artist_ok = not artist_tokens or any(tok in uploader_hay for tok in artist_tokens)
                         if not artist_ok:
                             continue
-                        is_remix = any(w in tr_title for w in ("remix", "flip", "bootleg"))
-                        score = (0 if (is_remix and not wants_remix) else 2) + (1 if dur >= 120 else 0)
+                        score = (2 if user_obj.get("is_verified") else 1) + (1 if dur >= 120 else 0)
                         candidates.append(
                             (
                                 score,

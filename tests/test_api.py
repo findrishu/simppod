@@ -571,6 +571,82 @@ class SimpPodApiTests(unittest.TestCase):
         self.assertEqual(r.content, b"APPLE_BACKUP_OK")
         self.assertEqual(r.headers.get("x-simppod-stream-source"), "fallback-apple")
 
+    def test_broadcast_ads_config_metrics_and_ota_manifest(self) -> None:
+        with mock.patch.dict(
+            "os.environ",
+            {
+                "SIMPPOD_SPONSOR_TITLE": "Headphones Partner",
+                "SIMPPOD_SPONSOR_URL": "https://example.com/sponsor",
+                "SIMPPOD_SPONSOR_CTA": "Shop",
+            },
+        ):
+            cfg = self.client.get("/api/ads/config")
+        self.assertEqual(cfg.status_code, 200)
+        data = cfg.json()
+        self.assertTrue(data["enabled"])
+        self.assertTrue(data["configured"])
+        self.assertEqual(data["sponsor"]["title"], "Headphones Partner")
+
+        imp = self.client.post("/api/ads/event", json={"placement": "chat", "eventType": "impression", "provider": "sponsor"})
+        clk = self.client.post("/api/ads/event", json={"placement": "chat", "eventType": "click", "provider": "sponsor"})
+        self.assertEqual(imp.status_code, 200)
+        self.assertEqual(clk.status_code, 200)
+        stats = self.client.get("/api/ads/stats").json()["stats"]
+        self.assertTrue(any(s["placement"] == "chat" and s["impressions"] >= 1 and s["clicks"] >= 1 for s in stats))
+
+        upd = self.client.get("/api/app/update-check")
+        self.assertEqual(upd.status_code, 200)
+        ubody = upd.json()
+        self.assertTrue(ubody["configured"])
+        self.assertIn("SimpPod-Portable.exe", ubody["windowsUrl"])
+        self.assertIn("SimpPod-Android.apk", ubody["androidUrl"])
+
+    def test_audius_rejects_unofficial_remix_or_instrumental(self) -> None:
+        from backend import sonora_service
+
+        class _FakeRemixClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url: str, params=None):
+                resp = mock.MagicMock()
+                resp.status_code = 200
+                resp.json.return_value = {
+                    "data": [
+                        {
+                            "id": "flip999",
+                            "title": "Tame Impala - Dracula (Aurelios Remix)",
+                            "duration": 180,
+                            "user": {"name": "Aurelios", "handle": "aurelios", "is_verified": False},
+                        },
+                        {
+                            "id": "inst888",
+                            "title": "Dracula Instrumental",
+                            "duration": 195,
+                            "user": {"name": "BeatsByX", "handle": "beatsbyx", "is_verified": False},
+                        },
+                    ]
+                }
+                return resp
+
+        sonora_service._FALLBACK_CACHE.clear()
+        with mock.patch("backend.sonora_service.httpx.AsyncClient", _FakeRemixClient):
+            cands = asyncio.run(
+                sonora_service.resolve_fallback_candidates(
+                    title="Dracula",
+                    artist="Tame Impala",
+                    preview_url="https://audio-ssl.itunes.apple.com/original-preview.m4a",
+                )
+            )
+        self.assertEqual(len(cands), 1)
+        self.assertEqual(cands[0]["source"], "preview-url")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -34,8 +34,8 @@ ROOT_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)
 FRONTEND_DIR = ROOT_DIR / "frontend"
 VIDEOS_DIR = ROOT_DIR / "Videos" if (ROOT_DIR / "Videos").exists() else ROOT_DIR / "videos"
 VERSION_FILE = ROOT_DIR / "VERSION"
-APP_VERSION = VERSION_FILE.read_text(encoding="utf-8").strip() if VERSION_FILE.exists() else "1.0.0"
-GITHUB_REPO = os.environ.get("SIMPPOD_GITHUB_REPO", "").strip()
+APP_VERSION = VERSION_FILE.read_text(encoding="utf-8").strip() if VERSION_FILE.exists() else "1.1.0"
+GITHUB_REPO = os.environ.get("SIMPPOD_GITHUB_REPO", "findrishu/simppod").strip()
 
 
 async def _background_ml_and_sync_worker() -> None:
@@ -139,46 +139,135 @@ def _get_lan_ips() -> list[str]:
 async def api_app_info(request: Request) -> dict[str, Any]:
     port = request.url.port or 8000
     lan_urls = [f"http://{ip}:{port}/player" for ip in _get_lan_ips()]
-    return {"app": "SimpPod", "version": APP_VERSION, "githubRepo": GITHUB_REPO, "lanUrls": lan_urls}
+    return {
+        "app": "SimpPod",
+        "version": APP_VERSION,
+        "githubRepo": GITHUB_REPO,
+        "lanUrls": lan_urls,
+        "platforms": ["windows", "android", "web"],
+    }
+
+
+def _ver_tuple(v: str) -> tuple[int, ...]:
+    parts = []
+    for x in (v or "").lstrip("vV").split("."):
+        digits = "".join(ch for ch in x if ch.isdigit())
+        if digits:
+            parts.append(int(digits))
+    return tuple(parts)
 
 
 @app.get("/api/app/update-check")
 async def api_app_update_check(repo: str = Query("")) -> dict[str, Any]:
-    target_repo = (repo or GITHUB_REPO).strip().strip("/")
+    target_repo = (repo or GITHUB_REPO or "findrishu/simppod").strip().strip("/")
+    default_dl_base = f"https://github.com/{target_repo}/releases/latest/download"
+    base_resp = {
+        "currentVersion": APP_VERSION,
+        "latestVersion": APP_VERSION,
+        "updateAvailable": False,
+        "configured": bool(target_repo and "/" in target_repo),
+        "releaseUrl": f"https://github.com/{target_repo}/releases",
+        "windowsUrl": f"{default_dl_base}/SimpPod-Portable.exe",
+        "windowsZipUrl": f"{default_dl_base}/SimpPod-Windows.zip",
+        "androidUrl": f"{default_dl_base}/SimpPod-Android.apk",
+    }
     if not target_repo or "/" not in target_repo:
-        return {
-            "currentVersion": APP_VERSION,
-            "latestVersion": APP_VERSION,
-            "updateAvailable": False,
-            "configured": False,
-            "message": "Set SIMPPOD_GITHUB_REPO=owner/repo (or run Update-SimpPod.bat after linking GitHub).",
-        }
+        return base_resp
+
     url = f"https://api.github.com/repos/{target_repo}/releases/latest"
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=5.0), follow_redirects=True) as client:
             resp = await client.get(url, headers={"Accept": "application/vnd.github+json"})
-            if resp.status_code != 200:
+            if resp.status_code == 200:
+                data = resp.json()
+                latest = str(data.get("tag_name") or APP_VERSION).lstrip("vV")
+                assets = {str(a.get("name") or ""): str(a.get("browser_download_url") or "") for a in (data.get("assets") or [])}
+                cur_t, lat_t = _ver_tuple(APP_VERSION), _ver_tuple(latest)
                 return {
-                    "currentVersion": APP_VERSION,
-                    "latestVersion": APP_VERSION,
-                    "updateAvailable": False,
-                    "configured": True,
-                    "releaseUrl": f"https://github.com/{target_repo}/releases",
+                    **base_resp,
+                    "latestVersion": latest,
+                    "updateAvailable": lat_t > cur_t if (lat_t and cur_t) else (latest != APP_VERSION),
+                    "releaseUrl": data.get("html_url") or base_resp["releaseUrl"],
+                    "windowsUrl": assets.get("SimpPod-Portable.exe") or base_resp["windowsUrl"],
+                    "windowsZipUrl": assets.get("SimpPod-Windows.zip") or base_resp["windowsZipUrl"],
+                    "androidUrl": assets.get("SimpPod-Android.apk") or base_resp["androidUrl"],
+                    "notes": (data.get("body") or "")[:400],
                 }
-            data = resp.json()
-            latest = str(data.get("tag_name") or APP_VERSION).lstrip("vV")
-            cur_tuple = tuple(int(x) for x in APP_VERSION.split(".") if x.isdigit())
-            lat_tuple = tuple(int(x) for x in latest.split(".") if x.isdigit())
-            return {
-                "currentVersion": APP_VERSION,
-                "latestVersion": latest,
-                "updateAvailable": lat_tuple > cur_tuple if (lat_tuple and cur_tuple) else (latest != APP_VERSION),
-                "configured": True,
-                "releaseUrl": data.get("html_url") or f"https://github.com/{target_repo}/releases",
-                "notes": (data.get("body") or "")[:300],
-            }
+            # Fallback to VERSION file on main branch when no tagged Release exists yet
+            raw = await client.get(f"https://raw.githubusercontent.com/{target_repo}/main/VERSION")
+            if raw.status_code == 200:
+                latest = raw.text.strip().lstrip("vV")
+                cur_t, lat_t = _ver_tuple(APP_VERSION), _ver_tuple(latest)
+                return {
+                    **base_resp,
+                    "latestVersion": latest or APP_VERSION,
+                    "updateAvailable": bool(latest and (lat_t > cur_t if (lat_t and cur_t) else latest != APP_VERSION)),
+                }
     except Exception:
-        return {"currentVersion": APP_VERSION, "latestVersion": APP_VERSION, "updateAvailable": False, "configured": True}
+        pass
+    return base_resp
+
+
+def _safe_http_url(raw: str) -> str:
+    s = (raw or "").strip()
+    return s if (s.startswith("https://") or s.startswith("http://")) else ""
+
+
+@app.get("/api/ads/config")
+async def api_ads_config() -> dict[str, Any]:
+    """Return monetization config for Broadcast & Live Chat ad placements."""
+    ad_client = os.environ.get("SIMPPOD_AD_CLIENT", "").strip()
+    slot_lobby = os.environ.get("SIMPPOD_AD_SLOT_BROADCAST", "").strip()
+    slot_chat = os.environ.get("SIMPPOD_AD_SLOT_CHAT", "").strip() or slot_lobby
+    admob_app_id = os.environ.get("SIMPPOD_ADMOB_APP_ID", "").strip()
+    admob_banner_id = os.environ.get("SIMPPOD_ADMOB_BANNER_ID", "").strip()
+    sponsor_title = os.environ.get("SIMPPOD_SPONSOR_TITLE", "").strip()
+    sponsor_text = os.environ.get("SIMPPOD_SPONSOR_TEXT", "").strip()
+    sponsor_cta = os.environ.get("SIMPPOD_SPONSOR_CTA", "Visit Sponsor").strip()
+    sponsor_url = _safe_http_url(os.environ.get("SIMPPOD_SPONSOR_URL", ""))
+    sponsor_image = _safe_http_url(os.environ.get("SIMPPOD_SPONSOR_IMAGE", ""))
+    explicit = os.environ.get("SIMPPOD_ADS_ENABLED", "").strip().lower()
+
+    has_network = bool(ad_client and (slot_lobby or slot_chat))
+    has_sponsor = bool(sponsor_title and sponsor_url)
+    has_admob = bool(admob_banner_id)
+    configured = has_network or has_sponsor or has_admob
+    enabled = explicit not in ("0", "false", "no", "off")
+    provider = (
+        os.environ.get("SIMPPOD_AD_PROVIDER", "").strip().lower()
+        or ("adsense" if has_network else "sponsor" if has_sponsor else "admob" if has_admob else "ready")
+    )
+    return {
+        "enabled": enabled,
+        "configured": configured,
+        "provider": provider,
+        "adsense": {"client": ad_client, "slotLobby": slot_lobby, "slotChat": slot_chat} if has_network else None,
+        "admob": {"appId": admob_app_id, "bannerId": admob_banner_id} if (admob_app_id or admob_banner_id) else None,
+        "sponsor": {
+            "title": sponsor_title,
+            "text": sponsor_text,
+            "cta": sponsor_cta,
+            "url": sponsor_url,
+            "image": sponsor_image,
+        } if has_sponsor else None,
+    }
+
+
+class AdEventReq(BaseModel):
+    placement: str = Field(..., min_length=1, max_length=40)
+    eventType: str = Field(..., pattern="^(impression|click)$")
+    provider: str = Field(default="sponsor", max_length=30)
+
+
+@app.post("/api/ads/event")
+async def api_record_ad_event(body: AdEventReq) -> dict[str, Any]:
+    row = db.record_ad_event(body.placement, body.eventType, body.provider)
+    return {"ok": True, "metric": row}
+
+
+@app.get("/api/ads/stats")
+async def api_ads_stats() -> dict[str, Any]:
+    return {"stats": db.get_ad_stats()}
 
 
 _ALLOWED_ART_HOSTS = (

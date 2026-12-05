@@ -1,0 +1,205 @@
+package com.simppod.player
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.webkit.DownloadListener
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.AdSize
+import com.google.android.gms.ads.AdView
+import com.google.android.gms.ads.MobileAds
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var webView: WebView
+    private lateinit var adContainer: FrameLayout
+    private var adView: AdView? = null
+    private var adLoaded = false
+
+    private val prefs by lazy { getSharedPreferences("simppod_prefs", MODE_PRIVATE) }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.parseColor("#09090D")
+        window.navigationBarColor = Color.parseColor("#09090D")
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#09090D"))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+        }
+
+        webView = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#09090D"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+        }
+
+        adContainer = FrameLayout(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#111116"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        root.addView(webView)
+        root.addView(adContainer)
+        setContentView(root)
+
+        MobileAds.initialize(this) {}
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            allowFileAccess = false
+            userAgentString = "$userAgentString SimpPodAndroid/${BuildConfig.VERSION_NAME}"
+        }
+
+        webView.addJavascriptInterface(AndroidBridge(), "SimpPodAndroid")
+        webView.webChromeClient = WebChromeClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                val host = uri.host.orEmpty()
+                val currentHost = Uri.parse(getServerUrl()).host.orEmpty()
+                if (host == currentHost || host == "127.0.0.1" || host.startsWith("192.168.") || host.startsWith("10.")) {
+                    return false
+                }
+                startActivity(Intent(Intent.ACTION_VIEW, uri))
+                return true
+            }
+        }
+
+        webView.setDownloadListener(DownloadListener { url, _, _, _, _ ->
+            if (!url.isNullOrBlank()) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }
+        })
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+
+        val deepLinkUrl = intent?.data?.toString()
+        webView.loadUrl(deepLinkUrl ?: getServerUrl())
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val link = intent.data?.toString()
+        if (!link.isNullOrBlank()) {
+            webView.loadUrl(link)
+        }
+    }
+
+    private fun getServerUrl(): String {
+        return prefs.getString("server_url", null)?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.DEFAULT_SERVER_URL
+    }
+
+    private fun ensureBroadcastBanner(show: Boolean) {
+        runOnUiThread {
+            if (show) {
+                if (adView == null) {
+                    adView = AdView(this).apply {
+                        setAdSize(AdSize.BANNER)
+                        adUnitId = BuildConfig.ADMOB_BANNER_ID
+                    }
+                    adContainer.addView(
+                        adView,
+                        FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            Gravity.CENTER,
+                        ),
+                    )
+                }
+                if (!adLoaded) {
+                    adLoaded = true
+                    adView?.loadAd(AdRequest.Builder().build())
+                }
+                adContainer.visibility = View.VISIBLE
+            } else {
+                adContainer.visibility = View.GONE
+            }
+        }
+    }
+
+    inner class AndroidBridge {
+        @JavascriptInterface
+        fun setBroadcastActive(active: Boolean) {
+            ensureBroadcastBanner(active)
+        }
+
+        @JavascriptInterface
+        fun openServerConfig() {
+            runOnUiThread {
+                val input = EditText(this@MainActivity).apply {
+                    setText(getServerUrl())
+                    hint = "https://simppodmusicplayer.vercel.app/player or http://192.168.1.10:8000/player"
+                    setSingleLine(true)
+                }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("SimpPod Server URL")
+                    .setMessage("Use Cloud URL or your PC/Self-Hosted LAN URL for full audio playback:")
+                    .setView(input)
+                    .setPositiveButton("Connect") { _, _ ->
+                        val nextUrl = input.text.toString().trim()
+                        if (nextUrl.startsWith("http://") || nextUrl.startsWith("https://")) {
+                            prefs.edit().putString("server_url", nextUrl).apply()
+                            webView.loadUrl(nextUrl)
+                        } else {
+                            Toast.makeText(this@MainActivity, "Enter a valid http(s) URL", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .setNeutralButton("Reset Default") { _, _ ->
+                        prefs.edit().remove("server_url").apply()
+                        webView.loadUrl(BuildConfig.DEFAULT_SERVER_URL)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        adView?.destroy()
+        super.onDestroy()
+    }
+}

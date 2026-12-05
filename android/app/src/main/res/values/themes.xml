@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.SimpPod" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">#09090D</item>
+        <item name="android:statusBarColor">#09090D</item>
+        <item name="android:navigationBarColor">#09090D</item>
+    </style>
+</resources>
