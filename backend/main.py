@@ -55,11 +55,16 @@ async def _background_ml_and_sync_worker() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.init_db()
-    worker = asyncio.create_task(_background_ml_and_sync_worker())
+    # Vercel Functions are request-driven; a resident worker cannot be relied on
+    # to run between invocations. Keep periodic training/sync for desktop runs.
+    worker = None
+    if os.environ.get("VERCEL") != "1":
+        worker = asyncio.create_task(_background_ml_and_sync_worker())
     try:
         yield
     finally:
-        worker.cancel()
+        if worker is not None:
+            worker.cancel()
 
 
 app = FastAPI(title="SimpPod", description="SimpPod Music Streaming & Studio Audio Player", lifespan=lifespan)

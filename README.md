@@ -67,6 +67,18 @@ Verified snapshot of what is currently running and stored in the local SimpPod d
 
 ---
 
+## Deploy on Vercel
+
+SimpPod already uses FastAPI. The root `index.py` exports that app for Vercel, while `vercel.json` includes the frontend and theme video assets in the Python function bundle. The project pins Python 3.12, which Vercel supports.
+
+1. Import `findrishu/simppod` from GitHub at [vercel.com/new](https://vercel.com/new).
+2. Keep the project root set to the repository root. Vercel detects FastAPI from `requirements.txt`; no separate frontend build command is needed.
+3. Deploy. The player and API are served from the same FastAPI app.
+
+Vercel Functions only have writable temporary storage. SimpPod puts its SQLite database and offline downloads under `/tmp` there, so they can be cleared on a cold start and are not shared durably between instances. The periodic ML and playlist-sync worker is disabled on Vercel. Use a managed database/object store and a scheduled job for persistent community playlists, history, or offline files.
+
+---
+
 ## Run Like Desktop Software (Any Windows PC)
 
 ### Option A — 1-Click Source Launcher (`SimpPod.bat`)

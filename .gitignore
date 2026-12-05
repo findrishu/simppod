@@ -22,3 +22,4 @@ data/downloads/
 Thumbs.db
 .vscode/
 .idea/
+.vercel/

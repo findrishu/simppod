@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
+import os
 import secrets
 import sqlite3
 import sys
@@ -13,7 +14,11 @@ from typing import Any, Iterator
 
 
 def get_data_dir() -> Path:
-    """Return writable data directory (supports source checkout and frozen EXE)."""
+    """Return the writable data directory for source, desktop, and serverless runs."""
+    if os.environ.get("VERCEL") == "1":
+        # Vercel Functions have a read-only deployment bundle; /tmp is writable
+        # but instance-local and may be cleared between cold starts.
+        return Path("/tmp") / "simppod" / "data"
     if getattr(sys, "frozen", False):
         return Path.home() / ".simppod" / "data"
     return Path(__file__).resolve().parent.parent / "data"
