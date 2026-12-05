@@ -419,25 +419,47 @@ async def api_stream(video_id: str, request: Request):
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Stream extraction failed: {exc}") from exc
 
-    stream_url = info.get("url")
-    if not stream_url:
-        raise HTTPException(status_code=404, detail="No playable audio stream found")
+    upstream = None
+    client = None
+    # A direct URL can be valid while one YouTube player client's URL is denied
+    # by the egress region. Retry extraction with alternate clients on 403.
+    for attempt in range(2):
+        stream_url = info.get("url")
+        if not stream_url:
+            raise HTTPException(status_code=404, detail="No playable audio stream found")
 
-    upstream_headers: dict[str, str] = {
-        "User-Agent": info.get("http_headers", {}).get("User-Agent", "Mozilla/5.0"),
-    }
-    range_header = request.headers.get("range")
-    if range_header:
-        upstream_headers["Range"] = range_header
+        upstream_headers = {
+            key: value
+            for key, value in (info.get("http_headers") or {}).items()
+            if key.lower() not in {"host", "range"}
+        }
+        upstream_headers.setdefault("User-Agent", "Mozilla/5.0")
+        range_header = request.headers.get("range")
+        if range_header:
+            upstream_headers["Range"] = range_header
 
-    client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True)
-    req = client.build_request("GET", stream_url, headers=upstream_headers)
-    upstream = await client.send(req, stream=True)
+        client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True)
+        req = client.build_request("GET", stream_url, headers=upstream_headers)
+        upstream = await client.send(req, stream=True)
+        if upstream.status_code != 403 or attempt == 1:
+            break
 
-    if upstream.status_code >= 400:
         await upstream.aclose()
         await client.aclose()
-        raise HTTPException(status_code=502, detail=f"Upstream audio returned {upstream.status_code}")
+        try:
+            info = await ytmusic_service.resolve_audio_stream(
+                video_id, player_clients=("android_vr", None)
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Stream extraction failed: {exc}") from exc
+
+    if upstream is None or client is None:
+        raise HTTPException(status_code=502, detail="Unable to open upstream audio stream")
+    if upstream.status_code >= 400:
+        status_code = upstream.status_code
+        await upstream.aclose()
+        await client.aclose()
+        raise HTTPException(status_code=502, detail=f"Upstream audio returned {status_code}")
 
     passthrough = {}
     for h in ("content-type", "content-length", "content-range", "accept-ranges"):

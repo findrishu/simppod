@@ -497,11 +497,15 @@ async def get_ytm_lyrics(video_id: str) -> dict[str, Any] | None:
     return await asyncio.to_thread(_fetch)
 
 
-async def resolve_audio_stream(video_id: str) -> dict[str, Any]:
+async def resolve_audio_stream(
+    video_id: str,
+    *,
+    player_clients: tuple[str | None, ...] | None = None,
+) -> dict[str, Any]:
     """Extract a playable YouTube audio stream, retrying alternate player clients."""
     now = time.time()
     cached = _STREAM_CACHE.get(video_id)
-    if cached and (now - cached[0]) < _STREAM_TTL_SEC:
+    if player_clients is None and cached and (now - cached[0]) < _STREAM_TTL_SEC:
         return cached[1]
 
     def _extract() -> dict[str, Any]:
@@ -511,7 +515,7 @@ async def resolve_audio_stream(video_id: str) -> dict[str, Any]:
         # formats through the regular web player.
         last_error: Exception | None = None
         info = None
-        for player_client in ("tv_embedded", "android_vr", None):
+        for player_client in player_clients or ("tv_embedded", "android_vr", None):
             opts = {
                 "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
                 "quiet": True,
@@ -538,7 +542,12 @@ async def resolve_audio_stream(video_id: str) -> dict[str, Any]:
         result = {
             "url": stream_url,
             "ext": info.get("ext", "m4a"),
-            "mime": "audio/mp4" if info.get("ext") == "m4a" else ("audio/webm" if info.get("ext") == "webm" else "audio/mpeg"),
+            "mime": (
+                "video/mp4" if info.get("ext") == "mp4" and info.get("vcodec") not in (None, "none")
+                else "audio/mp4" if info.get("ext") in ("m4a", "mp4")
+                else "audio/webm" if info.get("ext") == "webm"
+                else "audio/mpeg"
+            ),
             "abr": info.get("abr"),
             "duration": info.get("duration") or 0,
             "http_headers": info.get("http_headers") or {},
@@ -546,6 +555,6 @@ async def resolve_audio_stream(video_id: str) -> dict[str, Any]:
         return result
 
     data = await asyncio.to_thread(_extract)
-    if data.get("url"):
+    if data.get("url") and player_clients is None:
         _STREAM_CACHE[video_id] = (now, data)
     return data
