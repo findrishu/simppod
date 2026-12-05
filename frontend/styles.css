@@ -1702,8 +1702,14 @@ button { cursor: pointer; }
 }
 
 @media (max-width: 640px) {
-  .am-main { padding: 10px 12px calc(136px + env(safe-area-inset-bottom)); }
+  .am-main { padding: 10px 12px calc(140px + env(safe-area-inset-bottom)); }
   .am-top-corner { flex-wrap: nowrap; gap: 6px; margin-bottom: 10px; }
+  .am-top-corner .am-btn-sm, .am-top-corner .star-border {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
   .am-rating-footer { flex-direction: column; align-items: flex-start; }
   .am-page-title { font-size: clamp(22px, 6.5vw, 28px); }
   .am-shelf-title { font-size: 17px; }
@@ -1712,22 +1718,22 @@ button { cursor: pointer; }
   .am-grid { grid-template-columns: repeat(auto-fill, 122px); gap: 12px; justify-content: space-between; }
   .am-now-art { width: 42px; height: 42px; }
   .am-dock-left { gap: 8px; }
-  .am-now-title { font-size: 12.5px; }
-  .am-now-artist { font-size: 11px; }
+  .am-now-title { font-size: 13px; }
+  .am-now-artist { font-size: 11.5px; }
+  /* Native mobile mini-player keeps Play/Pause + Next cleanly visible so Song Title has ample width */
+  .am-player-dock { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
   .am-dock-center .am-scrubber-row,
   .am-volume-wrap,
-  .am-player-right > .rb-dock:last-child,
+  .am-player-right,
   .am-transport .rb-dock-slot:first-child,
+  .am-transport .rb-dock-slot:nth-child(2),
   .am-transport .rb-dock-slot:last-child { display: none; }
   .am-transport { gap: 2px; }
-  .am-transport .rb-dock-slot,
-  .am-player-right .rb-dock-slot { width: 36px !important; height: 36px !important; }
-  .am-transport .am-t-btn,
-  .am-player-right .am-t-btn { width: 36px; height: 36px; }
+  .am-transport .rb-dock-slot { width: 38px !important; height: 38px !important; }
+  .am-transport .am-t-btn { width: 38px; height: 38px; }
   .am-transport .am-t-btn.play { width: 40px; height: 40px; }
-  .am-player-right { gap: 2px; }
-  .am-player-right .rb-dock { gap: 2px !important; }
-  .am-t-btn svg { width: 19px; height: 19px; }
+  .am-t-btn svg { width: 20px; height: 20px; }
+  .sp-toast { bottom: calc(136px + env(safe-area-inset-bottom)); }
   .am-pill-progress { min-height: 8px; touch-action: pan-y; }
   .am-btn, .am-chip, .browse-tile { touch-action: manipulation; }
   /* Low-end mobile GPU smoothness optimizations */

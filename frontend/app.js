@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205al";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205am";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205al";
+} from "/static/reactbits.js?v=20261205am";
 
 const isMobileViewport = typeof window !== "undefined" && window.innerWidth <= 768;
 const isLowPowerDevice = Boolean(
