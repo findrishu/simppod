@@ -86,12 +86,14 @@ def _copy_clipboard(text: str) -> None:
     if sys.platform != "win32":
         return
     try:
-        subprocess.run(["clip"], input=text.encode("utf-8"), check=False)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.run(["clip"], input=text.encode("utf-8"), check=False, creationflags=flags)
     except Exception:
         pass
 
 
 def main() -> None:
+    bg_mode = "--background" in sys.argv
     port = _find_free_port(int(os.environ.get("SIMPPOD_PORT", "8000")))
     local_url = f"http://127.0.0.1:{port}"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
@@ -100,9 +102,10 @@ def main() -> None:
 
     cf = _ensure_cloudflared()
     if not cf:
-        print(f"\n[SimpPod] Local server running at {local_url}/player")
-        print("[SimpPod] Install Cloudflare Tunnel from https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/ for public URLs.")
-        webbrowser.open(f"{local_url}/player")
+        if not bg_mode:
+            print(f"\n[SimpPod] Local server running at {local_url}/player")
+            print("[SimpPod] Install Cloudflare Tunnel from https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/ for public URLs.")
+            webbrowser.open(f"{local_url}/player")
         try:
             while True:
                 time.sleep(1)
@@ -110,7 +113,9 @@ def main() -> None:
             server.should_exit = True
         return
 
-    print("\n[SimpPod] Creating instant public HTTPS link (full 3-5+ min audio, zero cookies)...")
+    if not bg_mode:
+        print("\n[SimpPod] Creating instant public HTTPS link (full 3-5+ min audio, zero cookies)...")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
     proc = subprocess.Popen(
         [cf, "tunnel", "--url", local_url],
         stdout=subprocess.PIPE,
@@ -118,8 +123,10 @@ def main() -> None:
         text=True,
         encoding="utf-8",
         errors="ignore",
+        creationflags=flags,
     )
     opened = False
+    url_file = Path(__file__).resolve().parent / "data" / "public_url.txt"
     try:
         assert proc.stdout is not None
         for line in proc.stdout:
@@ -128,13 +135,19 @@ def main() -> None:
                 opened = True
                 pub_url = f"{m.group(0)}/player"
                 _copy_clipboard(pub_url)
-                print("\n============================================================")
-                print(f"  LIVE PUBLIC LINK (copied to clipboard!):")
-                print(f"  {pub_url}")
-                print("============================================================\n")
-                print("Share this link with friends, phone Chrome, or paste in Android App -> Server URL.")
-                print("Keep this window open while listening. Press Ctrl+C to stop.\n")
-                webbrowser.open(pub_url)
+                try:
+                    url_file.parent.mkdir(parents=True, exist_ok=True)
+                    url_file.write_text(pub_url, encoding="utf-8")
+                except Exception:
+                    pass
+                if not bg_mode:
+                    print("\n============================================================")
+                    print("  LIVE PUBLIC LINK (copied to clipboard!):")
+                    print(f"  {pub_url}")
+                    print("============================================================\n")
+                    print("Share this link with friends, phone Chrome, or paste in Android App -> Server URL.")
+                    print("Keep this window open while listening. Press Ctrl+C to stop.\n")
+                    webbrowser.open(pub_url)
     except KeyboardInterrupt:
         pass
     finally:

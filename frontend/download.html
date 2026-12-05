@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Download SimpPod — Windows x64, Android APK &amp; Web Music Player</title>
+  <meta name="description" content="Download SimpPod for Windows x64 (.exe / .zip) and Android (.apk). Free music streaming, Studio Audio 10-Band EQ, offline downloads, and Listen Together Broadcast with Live Chat." />
+  <meta name="theme-color" content="#07080d" />
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="64x64" href="/static/assets/favicon-64.png" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/static/assets/favicon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #07080d;
+      --surface: rgba(255, 255, 255, 0.045);
+      --surface-hi: rgba(255, 255, 255, 0.08);
+      --border: rgba(255, 255, 255, 0.11);
+      --text: #f5f5f7;
+      --muted: rgba(245, 245, 247, 0.68);
+      --accent: #fa243c;
+      --accent-2: #5e5ce6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      background:
+        radial-gradient(900px 520px at 15% -10%, rgba(250, 36, 60, 0.22), transparent 65%),
+        radial-gradient(850px 520px at 90% 0%, rgba(94, 92, 230, 0.24), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+    a { color: inherit; text-decoration: none; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 20px 72px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 16px; flex-wrap: wrap; padding-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: 20px; letter-spacing: -0.02em; }
+    .brand img { width: 42px; height: 42px; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.45); }
+    .nav-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 10px 18px; border-radius: 999px; font-weight: 600; font-size: 13.5px;
+      border: 1px solid var(--border); background: var(--surface); cursor: pointer;
+      transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+    }
+    .btn:hover { transform: translateY(-1px); background: var(--surface-hi); }
+    .btn-accent { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-accent:hover { filter: brightness(1.08); background: var(--accent); }
+    .btn-sm { padding: 7px 14px; font-size: 12.5px; }
+
+    .hero { text-align: center; padding: 48px 0 34px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 12px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--surface);
+      font-family: "JetBrains Mono", monospace; font-size: 12px; color: var(--muted);
+    }
+    h1 {
+      margin: 16px auto 12px; max-width: 780px;
+      font-size: clamp(30px, 5vw, 52px); line-height: 1.08;
+      letter-spacing: -0.035em; font-weight: 800;
+    }
+    .hero p { max-width: 660px; margin: 0 auto 28px; color: var(--muted); font-size: 16px; }
+
+    .dl-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px; margin-bottom: 48px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 18px; padding: 22px; backdrop-filter: blur(22px);
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .card h2 { margin: 0; font-size: 19px; letter-spacing: -0.02em; }
+    .card p { margin: 0; color: var(--muted); font-size: 13.5px; flex: 1; }
+    .meta { font-family: "JetBrains Mono", monospace; font-size: 11.5px; color: var(--muted); }
+    .card-acts { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+
+    .section-title { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; margin: 44px 0 8px; }
+    .section-sub { color: var(--muted); font-size: 14px; margin: 0 0 18px; }
+
+    .demo-frame {
+      border-radius: 18px; overflow: hidden; border: 1px solid var(--border);
+      background: #0d0e14; box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+    }
+    .demo-frame img { display: block; width: 100%; height: auto; }
+
+    .preview-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; margin-bottom: 14px;
+    }
+    .preview-shell {
+      border-radius: 20px; overflow: hidden; border: 1px solid var(--border);
+      background: #09090d; box-shadow: 0 26px 70px rgba(0,0,0,0.6);
+      margin: 0 auto; transition: max-width 0.25s ease;
+    }
+    .preview-shell.mobile { max-width: 410px; border-radius: 28px; }
+    .preview-shell iframe {
+      display: block; width: 100%; height: 640px; border: 0; background: #09090d;
+    }
+    .preview-shell.mobile iframe { height: 700px; }
+
+    .shot-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px; margin-top: 16px;
+    }
+    .shot {
+      border-radius: 14px; overflow: hidden; border: 1px solid var(--border);
+      background: var(--surface); cursor: pointer; text-align: left; padding: 0; color: inherit;
+      transition: transform 0.16s ease, border-color 0.16s ease;
+    }
+    .shot:hover { transform: translateY(-2px); border-color: rgba(255,255,255,0.28); }
+    .shot img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
+    .shot span { display: block; padding: 10px 12px; font-size: 12.5px; font-weight: 600; }
+
+    .lightbox {
+      position: fixed; inset: 0; z-index: 99; background: rgba(0,0,0,0.85);
+      display: none; align-items: center; justify-content: center; padding: 20px;
+      backdrop-filter: blur(10px);
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: min(1100px, 95vw); max-height: 88vh; border-radius: 14px; border: 1px solid var(--border); }
+
+    footer {
+      margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--border);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+      font-size: 12.5px; color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a href="/download" class="brand">
+        <img src="/static/assets/simppod-logo.png" alt="SimpPod Logo" />
+        <span>SimpPod</span>
+      </a>
+      <nav class="nav-acts">
+        <a class="btn btn-sm" href="https://github.com/findrishu/simppod/releases" target="_blank" rel="noopener">All Releases</a>
+        <a class="btn btn-sm btn-accent" href="/player">Open Web Player</a>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <div class="pill" id="verPill">SimpPod · Latest Build</div>
+      <h1>Free Music, Studio EQ &amp; Live Broadcast Everywhere.</h1>
+      <p>Try the live app right below — stream music, test the 10-band Studio Equalizer &amp; beat-reactive themes, explore Broadcast Live Chat, and download for Windows x64 or Android when ready.</p>
+    </section>
+
+    <section style="margin-bottom: 48px;">
+      <div class="preview-bar">
+        <div>
+          <h2 class="section-title" style="margin: 0;">Interactive Live App Preview</h2>
+          <p class="section-sub" style="margin: 4px 0 0;">Test SimpPod live in your browser before downloading.</p>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button class="btn btn-sm btn-accent" id="deskBtn" onclick="setPreviewMode('desktop')">Desktop View</button>
+          <button class="btn btn-sm" id="mobBtn" onclick="setPreviewMode('mobile')">Phone View</button>
+          <a class="btn btn-sm" href="/player" target="_blank" rel="noopener">Open Fullscreen ↗</a>
+        </div>
+      </div>
+      <div class="preview-shell" id="previewShell">
+        <iframe src="/player" title="SimpPod Live Interactive App Preview" allow="autoplay; clipboard-write"></iframe>
+      </div>
+    </section>
+
+    <section class="dl-grid">
+      <article class="card">
+        <span class="meta">WINDOWS 10 / 11 (x64)</span>
+        <h2>SimpPod Desktop Software</h2>
+        <p>Full-length streaming straight from your PC network — zero login, zero cookies, offline downloads in AppData, and automatic update notifications.</p>
+        <div class="card-acts">
+          <a id="winExeBtn" class="btn btn-accent" href="https://github.com/findrishu/simppod/releases/latest/download/SimpPod-Portable.exe">Download Portable (.exe)</a>
+          <a id="winZipBtn" class="btn" href="https://github.com/findrishu/simppod/releases/latest/download/SimpPod-Windows.zip">Download ZIP</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <span class="meta">ANDROID 7.0+ (ARM64 / UNIVERSAL)</span>
+        <h2>SimpPod Android App</h2>
+        <p>Native dark-glass Android player with lockscreen controls, Broadcast AdMob monetization support, OTA updates, and Server URL switching for LAN or cloud playback.</p>
+        <div class="card-acts">
+          <a id="apkBtn" class="btn btn-accent" href="https://github.com/findrishu/simppod/releases/latest/download/SimpPod-Android.apk">Download Android (.apk)</a>
+          <a class="btn" href="https://github.com/findrishu/simppod/tree/main/android" target="_blank" rel="noopener">Source</a>
+        </div>
+      </article>
+
+      <article class="card">
+        <span class="meta">CHROME · EDGE · SAFARI · PWA</span>
+        <h2>Instant Web &amp; PWA Player</h2>
+        <p>Launch right in Chrome or Safari and tap <strong>Add to Home Screen</strong> to install SimpPod as a standalone app with local offline audio caching.</p>
+        <div class="card-acts">
+          <a class="btn btn-accent" href="/player">Launch Player Now</a>
+          <a class="btn" href="https://github.com/findrishu/simppod#readme" target="_blank" rel="noopener">Setup Guide</a>
+        </div>
+      </article>
+    </section>
+
+    <section>
+      <h2 class="section-title">Live Walkthrough Recording</h2>
+      <p class="section-sub">Home discovery, 10-Band Studio DSP rack, Broadcast Live Chat with sponsor slot, Search, and Synced Lyrics.</p>
+      <div class="demo-frame">
+        <img src="/static/assets/screenshots/simppod-demo.webp" alt="SimpPod live walkthrough recording" />
+      </div>
+    </section>
+
+    <section>
+      <h2 class="section-title">Screenshots</h2>
+      <p class="section-sub">Click any screenshot to inspect full-resolution UI.</p>
+      <div class="shot-grid">
+        <button class="shot" onclick="openShot('/static/assets/screenshots/simppod-home.png')">
+          <img src="/static/assets/screenshots/simppod-home.png" alt="Home Quick Picks and Top Hits" loading="lazy" />
+          <span>Home · Quick Picks &amp; Top Hits</span>
+        </button>
+        <button class="shot" onclick="openShot('/static/assets/screenshots/simppod-dsp.png')">
+          <img src="/static/assets/screenshots/simppod-dsp.png" alt="Studio Audio DSP Equalizer" loading="lazy" />
+          <span>Studio Audio · 10-Band EQ &amp; 8D DSP</span>
+        </button>
+        <button class="shot" onclick="openShot('/static/assets/screenshots/simppod-broadcast.png')">
+          <img src="/static/assets/screenshots/simppod-broadcast.png" alt="Broadcast Listen Together and Live Chat Ads" loading="lazy" />
+          <span>Broadcast · Live Chat &amp; Ad Slot</span>
+        </button>
+        <button class="shot" onclick="openShot('/static/assets/screenshots/simppod-search.png')">
+          <img src="/static/assets/screenshots/simppod-search.png" alt="Multi-Source Music Search" loading="lazy" />
+          <span>Explore · Multi-Catalog Search</span>
+        </button>
+        <button class="shot" onclick="openShot('/static/assets/screenshots/simppod-lyrics.png')">
+          <img src="/static/assets/screenshots/simppod-lyrics.png" alt="Fullscreen Synced Lyrics Player" loading="lazy" />
+          <span>Fullscreen · Synced Lyrics</span>
+        </button>
+      </div>
+    </section>
+
+    <footer>
+      <span>SimpPod · Open Source MIT License</span>
+      <span><a href="https://github.com/findrishu/simppod" target="_blank" rel="noopener">github.com/findrishu/simppod</a></span>
+    </footer>
+  </div>
+
+  <div class="lightbox" id="lightbox" onclick="this.classList.remove('open')">
+    <img id="lightboxImg" src="" alt="Screenshot preview" />
+  </div>
+
+  <script>
+    function setPreviewMode(mode) {
+      const shell = document.getElementById("previewShell");
+      const desk = document.getElementById("deskBtn");
+      const mob = document.getElementById("mobBtn");
+      const isMob = mode === "mobile";
+      shell.classList.toggle("mobile", isMob);
+      desk.classList.toggle("btn-accent", !isMob);
+      mob.classList.toggle("btn-accent", isMob);
+    }
+    function openShot(src) {
+      document.getElementById("lightboxImg").src = src;
+      document.getElementById("lightbox").classList.add("open");
+    }
+    fetch("/api/app/update-check")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        const pill = document.getElementById("verPill");
+        pill.textContent = `SimpPod · v${d.latestVersion || d.currentVersion} · Free & Open Source`;
+        if (d.windowsUrl) document.getElementById("winExeBtn").href = d.windowsUrl;
+        if (d.windowsZipUrl) document.getElementById("winZipBtn").href = d.windowsZipUrl;
+        if (d.androidUrl) document.getElementById("apkBtn").href = d.androidUrl;
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>

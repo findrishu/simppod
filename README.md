@@ -20,6 +20,24 @@
 
 ---
 
+## Live Preview & Screenshots
+
+<p align="center">
+  <img src="frontend/assets/screenshots/simppod-demo.webp" alt="SimpPod Live Walkthrough Screen Recording" width="100%" />
+</p>
+
+| Home (`Quick Picks` & `Top Hits`) | Studio Audio (`10-Band EQ` & `8D DSP`) |
+| :---: | :---: |
+| <img src="frontend/assets/screenshots/simppod-home.png" alt="SimpPod Home View" /> | <img src="frontend/assets/screenshots/simppod-dsp.png" alt="SimpPod Equalizer & DSP" /> |
+
+| Broadcast Live Chat + Ad Slot | Multi-Source Search & Browse | Synced Lyrics Fullscreen |
+| :---: | :---: | :---: |
+| <img src="frontend/assets/screenshots/simppod-broadcast.png" alt="SimpPod Broadcast & Live Chat Ads" /> | <img src="frontend/assets/screenshots/simppod-search.png" alt="SimpPod Search" /> | <img src="frontend/assets/screenshots/simppod-lyrics.png" alt="SimpPod Synced Lyrics" /> |
+
+- **Official Download & Live Preview Page**: Open **`/`** or **`/download`** (e.g. `https://simppodmusicplayer.vercel.app/` or `http://127.0.0.1:8000/`) to test the interactive Desktop/Phone live player preview right in the browser before downloading Windows x64 `.exe` or Android `.apk`.
+
+---
+
 ## Table of Contents
 1. [Quick Start (Windows PC & Web)](#1-quick-start-windows-pc--web)
 2. [Windows PC Software (Standalone `.exe`)](#2-windows-pc-software-standalone-exe)
@@ -39,7 +57,10 @@ Running SimpPod on your own PC streams directly over your home/ISP internet — 
 ### 1-Click Launch (Recommended for PC)
 1. Install **Python 3.10+** (check **"Add Python to PATH"**).
 2. Double-click **[`SimpPod.bat`](SimpPod.bat)** — first launch automatically creates `.venv`, installs dependencies from `requirements.txt`, starts FastAPI locally, and opens SimpPod in a standalone desktop window.
-3. **1-Click Public HTTPS Link (`SimpPod-Public-Host.bat`)**: Double-click **[`SimpPod-Public-Host.bat`](SimpPod-Public-Host.bat)** to launch SimpPod locally and automatically generate & copy an instant public `https://....trycloudflare.com/player` URL (full 3–5+ min audio everywhere on Phone Chrome, Android APK, or Broadcast friends — zero cookies required).
+3. **Desktop Icon Shortcut**: Double-click **[`Create-Desktop-Shortcut.bat`](Create-Desktop-Shortcut.bat)** to add a **SimpPod** shortcut with the app logo onto your Windows Desktop.
+4. **Silent Background Host (Full Songs Everywhere, Zero Cookies)**:
+   - Double-click **[`SimpPod-Background-Host.vbs`](SimpPod-Background-Host.vbs)** to run SimpPod + Cloudflare Quick Tunnel silently in the background with **no terminal window** (`data/public_url.txt` stores the active URL and copies it to clipboard).
+   - Or double-click **[`SimpPod-Public-Host.bat`](SimpPod-Public-Host.bat)** if you prefer to see the tunnel URL printed in a console window.
 
 ### Web / Wi-Fi LAN Server (`PC + Phone on Same Wi-Fi`)
 Run the development server in PowerShell:

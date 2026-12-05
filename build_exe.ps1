@@ -2,14 +2,20 @@
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
-if (-not (Test-Path $venvPy)) {
-    Write-Error "Run SimpPod.bat once first to create .venv."
-    exit 1
+if (Test-Path $venvPy) {
+    $pyExe = $venvPy
+} else {
+    $cmd = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $cmd) {
+        Write-Error "Python 3.11+ was not found. Install Python or run SimpPod.bat first."
+        exit 1
+    }
+    $pyExe = $cmd.Source
 }
 
 Write-Host "Ensuring PyInstaller & Pillow are installed..." -ForegroundColor Cyan
-& $venvPy -m pip install --quiet pyinstaller pillow
-$denoBin = & $venvPy -c "import deno; print(deno.find_deno_bin())"
+& $pyExe -m pip install --quiet pyinstaller pillow
+$denoBin = & $pyExe -c "import deno; print(deno.find_deno_bin())"
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $denoBin)) {
     Write-Error "Deno was not found. Install requirements.txt before building the EXE."
     exit 1
@@ -43,7 +49,7 @@ $commonArgs = @(
 )
 
 Write-Host "Building SimpPod folder distribution (dist\SimpPod\SimpPod.exe)..." -ForegroundColor Cyan
-& $venvPy -m PyInstaller @commonArgs --onedir --name "SimpPod" desktop_app.py
+& $pyExe -m PyInstaller @commonArgs --onedir --name "SimpPod" desktop_app.py
 
 Write-Host "Packaging dist\SimpPod-Windows.zip..." -ForegroundColor Cyan
 $zipPath = Join-Path $PSScriptRoot "dist\SimpPod-Windows.zip"
@@ -51,7 +57,7 @@ if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path (Join-Path $PSScriptRoot "dist\SimpPod\*") -DestinationPath $zipPath
 
 Write-Host "Building single-file portable EXE (dist\SimpPod-Portable.exe)..." -ForegroundColor Cyan
-& $venvPy -m PyInstaller @commonArgs --onefile --name "SimpPod-Portable" desktop_app.py
+& $pyExe -m PyInstaller @commonArgs --onefile --name "SimpPod-Portable" desktop_app.py
 
 Write-Host "Done! Ready to distribute:" -ForegroundColor Green
 Write-Host "  - Single-click EXE : dist\SimpPod-Portable.exe"

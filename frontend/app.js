@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205af";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ag";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205af";
+} from "/static/reactbits.js?v=20261205ag";
 
 const { useState, useEffect, useRef, useCallback } = React;
 const html = htm.bind(React.createElement);
@@ -242,7 +242,7 @@ function App() {
   const [offlineBytes, setOfflineBytes] = useState(0);
   const offlineBlobUrlRef = useRef(null);
   const [downloadingKeys, setDownloadingKeys] = useState({});
-  const [appVersion, setAppVersion] = useState("1.1.0");
+  const [appVersion, setAppVersion] = useState("1.1.1");
   const [lanUrls, setLanUrls] = useState([]);
   const [adsConfig, setAdsConfig] = useState(null);
   const [updateInfo, setUpdateInfo] = useState(null);
@@ -1417,6 +1417,7 @@ function App() {
                 </div>
                 <div style=${{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border)", paddingTop: "8px", marginTop: "8px", fontSize: "11px", color: "var(--text-secondary)", gap: "6px", flexWrap: "wrap" }}>
                   <span>v${appVersion}</span>
+                  <a class="am-btn am-btn-sm" href="/download" target="_blank" rel="noopener">Get Apps</a>
                   ${Boolean(window.SimpPodAndroid?.openServerConfig) && html`
                     <button class="am-btn am-btn-sm" onClick=${() => window.SimpPodAndroid.openServerConfig()}>Server URL</button>
                   `}

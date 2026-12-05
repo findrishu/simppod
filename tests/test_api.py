@@ -40,6 +40,15 @@ class SimpPodApiTests(unittest.TestCase):
         self.assertIn("react.production.min.js", page.text)
         self.assertIn("gsap.min.js", page.text)
 
+        home_site = self.client.get("/")
+        dl_site = self.client.get("/download")
+        self.assertEqual(home_site.status_code, 200)
+        self.assertEqual(dl_site.status_code, 200)
+        self.assertIn("SimpPod-Portable.exe", dl_site.text)
+        self.assertIn("SimpPod-Android.apk", dl_site.text)
+        self.assertIn('src="/player"', dl_site.text)
+        self.assertIn("simppod-demo.webp", dl_site.text)
+
         vg = self.client.get("/videos/theme-goldfish.mp4", headers={"Range": "bytes=0-1023"})
         self.assertIn(vg.status_code, (200, 206))
         vv = self.client.get("/videos/theme-verdant.mp4", headers={"Range": "bytes=0-1023"})

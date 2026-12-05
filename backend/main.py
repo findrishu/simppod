@@ -1098,13 +1098,13 @@ async def pwa_service_worker() -> FileResponse:
 @app.get("/robots.txt", response_class=PlainTextResponse)
 async def seo_robots(request: Request) -> str:
     base = str(request.base_url).rstrip("/")
-    return f"User-agent: *\nAllow: /\nAllow: /player\nAllow: /share/\nAllow: /listen/\nDisallow: /api/\nDisallow: /ws/\nSitemap: {base}/sitemap.xml\n"
+    return f"User-agent: *\nAllow: /\nAllow: /player\nAllow: /download\nAllow: /share/\nAllow: /listen/\nDisallow: /api/\nDisallow: /ws/\nSitemap: {base}/sitemap.xml\n"
 
 
 @app.get("/sitemap.xml")
 async def seo_sitemap(request: Request) -> Response:
     base = str(request.base_url).rstrip("/")
-    urls = [f"{base}/", f"{base}/player"]
+    urls = [f"{base}/", f"{base}/player", f"{base}/download"]
     try:
         for pl in db.list_shared_playlists(limit=50):
             urls.append(f"{base}/share/{pl['shareId']}")
@@ -1134,6 +1134,14 @@ def _render_seo_html(request: Request, title: str, description: str, image: str 
 
 
 @app.get("/")
+@app.get("/download")
+async def serve_download_page() -> Response:
+    dl_path = FRONTEND_DIR / "download.html"
+    if dl_path.exists():
+        return FileResponse(dl_path, media_type="text/html")
+    return JSONResponse({"error": "Download page not found"}, status_code=404)
+
+
 @app.get("/player")
 async def serve_app(request: Request) -> Response:
     return _render_seo_html(
