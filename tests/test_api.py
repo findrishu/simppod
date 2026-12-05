@@ -368,6 +368,50 @@ class SimpPodApiTests(unittest.TestCase):
         self.assertEqual(len(body["tracks"]), 1)
         self.assertEqual(body["tracks"][0]["videoId"], "vid_afr1")
 
+    def test_stream_fallback_when_yt_blocked(self) -> None:
+        from backend import sonora_service
+
+        async def _fail_yt(*_args, **_kwargs):
+            raise RuntimeError("Sign in to confirm you're not a bot")
+
+        async def _ok_fallback(*_args, **_kwargs):
+            return {"url": "https://audio-ssl.itunes.apple.com/mock.m4a", "mime": "audio/mp4", "source": "apple"}
+
+        class _FakeResp:
+            status_code = 200
+            headers = {"content-type": "audio/mp4", "content-length": "12", "accept-ranges": "bytes"}
+
+            async def aiter_bytes(self, chunk_size: int = 65536):
+                yield b"FAKE_M4A_OK!"
+
+            async def aclose(self) -> None:
+                return None
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def build_request(self, method: str, url: str, headers=None):
+                return (method, url, headers)
+
+            async def send(self, req, stream: bool = True):
+                return _FakeResp()
+
+            async def aclose(self) -> None:
+                return None
+
+        with (
+            mock.patch.object(ytmusic_service, "resolve_audio_stream", side_effect=_fail_yt),
+            mock.patch.object(sonora_service, "resolve_fallback_audio", side_effect=_ok_fallback),
+            mock.patch("backend.main.httpx.AsyncClient", _FakeClient),
+        ):
+            r = self.client.get("/api/stream/Ddm7VUgw5Vw?title=Dilruba+Dilnasheen&artist=Test")
+
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.content, b"FAKE_M4A_OK!")
+        self.assertEqual(r.headers.get("x-simppod-stream-source"), "fallback-apple")
+        self.assertEqual(r.headers.get("access-control-allow-origin"), "*")
+
 
 if __name__ == "__main__":
     unittest.main()

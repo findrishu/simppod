@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205m";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205z";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205v";
+} from "/static/reactbits.js?v=20261205z";
 
 const { useState, useEffect, useRef, useCallback } = React;
 const html = htm.bind(React.createElement);
@@ -756,19 +756,16 @@ function App() {
     lastSkippedUuidRef.current = null;
     completedLoggedRef.current = false;
 
-    if ((playable.source === "deezer" || playable.source === "apple" || playable.source === "saavn" || playable.source === "spotify") && !playable.videoId) {
-      try {
-        const r = await fetch(`/api/sonora/resolve-track?title=${encodeURIComponent(playable.title)}&artist=${encodeURIComponent(playable.artist)}`);
-        if (r.ok) playable.videoId = (await r.json()).videoId;
-        setCurrentTrack({ ...playable });
-      } catch {}
+    let src = playable.source === "local" ? playable.objectUrl : "";
+    if (!src) {
+      const qs = new URLSearchParams({
+        title: playable.title || "",
+        artist: playable.artist || "",
+      });
+      if (playable.previewUrl) qs.set("previewUrl", playable.previewUrl);
+      const streamId = playable.videoId || "fallback";
+      src = `/api/stream/${encodeURIComponent(streamId)}?${qs.toString()}`;
     }
-
-    const src = playable.source === "local"
-      ? playable.objectUrl
-      : playable.videoId
-      ? `/api/stream/${encodeURIComponent(playable.videoId)}`
-      : playable.previewUrl;
     if (!src) {
       setIsPlaying(false);
       showToast("No playable audio was found for this track.");
@@ -782,6 +779,7 @@ function App() {
       setIsPlaying(true);
       sendMlFeedback(playable, "play");
     } catch (err) {
+      if (err?.name === "AbortError") return;
       setIsPlaying(false);
       showToast(err?.name === "NotAllowedError"
         ? "Tap Play again to allow audio playback on this device."

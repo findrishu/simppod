@@ -3,12 +3,46 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import os
 import re
+import sys
 import time
+from pathlib import Path
 from typing import Any
 
 from ytmusicapi import YTMusic
 import yt_dlp
+
+from . import db
+
+try:
+    import deno
+
+    _bundled_deno = Path(getattr(sys, "_MEIPASS", "")) / ("deno.exe" if sys.platform == "win32" else "deno")
+    _deno_path = str(_bundled_deno) if _bundled_deno.is_file() else deno.find_deno_bin()
+    _JS_RUNTIMES = {"deno": {"path": _deno_path}}
+except (ImportError, OSError):
+    _JS_RUNTIMES = {"deno": {}}
+
+
+def get_ytdlp_cookiefile() -> str | None:
+    """Optionally write cookies from YTDLP_COOKIES_TXT / YTDLP_COOKIES_B64 env vars."""
+    raw = os.environ.get("YTDLP_COOKIES_TXT", "").strip()
+    if not raw:
+        b64 = os.environ.get("YTDLP_COOKIES_B64", "").strip()
+        if b64:
+            try:
+                raw = base64.b64decode(b64).decode("utf-8", errors="ignore").strip()
+            except Exception:
+                raw = ""
+    if not raw:
+        return None
+    cookie_path = db.get_data_dir() / "ytdlp_cookies.txt"
+    cookie_path.parent.mkdir(parents=True, exist_ok=True)
+    if not cookie_path.exists() or cookie_path.read_text(encoding="utf-8", errors="ignore") != raw:
+        cookie_path.write_text(raw, encoding="utf-8")
+    return str(cookie_path)
 
 _ytm = YTMusic()
 
@@ -509,20 +543,21 @@ async def resolve_audio_stream(
         return cached[1]
 
     def _extract() -> dict[str, Any]:
-        # YouTube increasingly challenges the default web client on serverless
-        # hosts. The embedded TV client often still exposes an audio-only format.
-        # Keep the default client as a final fallback for videos that only expose
-        # formats through the regular web player.
+        # Try yt-dlp's default clients first; they track YouTube changes.
         last_error: Exception | None = None
         info = None
-        for player_client in player_clients or ("tv_embedded", "android_vr", None):
-            opts = {
+        cookiefile = get_ytdlp_cookiefile()
+        for player_client in player_clients or ("tv_embedded", "android_vr", "web_embedded", None):
+            opts: dict[str, Any] = {
                 "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
                 "quiet": True,
                 "no_warnings": True,
                 "noplaylist": True,
                 "skip_download": True,
+                "js_runtimes": _JS_RUNTIMES,
             }
+            if cookiefile:
+                opts["cookiefile"] = cookiefile
             if player_client:
                 opts["extractor_args"] = {"youtube": {"player_client": [player_client]}}
             try:

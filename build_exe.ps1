@@ -9,6 +9,11 @@ if (-not (Test-Path $venvPy)) {
 
 Write-Host "Ensuring PyInstaller & Pillow are installed..." -ForegroundColor Cyan
 & $venvPy -m pip install --quiet pyinstaller pillow
+$denoBin = & $venvPy -c "import deno; print(deno.find_deno_bin())"
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $denoBin)) {
+    Write-Error "Deno was not found. Install requirements.txt before building the EXE."
+    exit 1
+}
 
 $commonArgs = @(
     "--noconfirm",
@@ -31,7 +36,10 @@ $commonArgs = @(
     "--hidden-import", "sklearn.linear_model",
     "--hidden-import", "sklearn.feature_extraction.text",
     "--hidden-import", "ytmusicapi",
-    "--hidden-import", "yt_dlp"
+    "--hidden-import", "yt_dlp",
+    "--hidden-import", "deno",
+    "--collect-all", "yt_dlp_ejs",
+    "--add-binary", "$denoBin;."
 )
 
 Write-Host "Building SimpPod folder distribution (dist\SimpPod\SimpPod.exe)..." -ForegroundColor Cyan

@@ -403,75 +403,108 @@ async def api_radio_stations(q: str = Query(""), limit: int = Query(30, ge=1, le
 
 
 @app.get("/api/stream/{video_id}")
-async def api_stream(video_id: str, request: Request):
-    """Serve downloaded offline audio if present, otherwise stream YouTube audio with Range support."""
-    local_audio = download_service.resolve_local_audio_file(video_id)
-    if local_audio:
-        local_path, local_mime = local_audio
-        return FileResponse(
-            local_path,
-            media_type=local_mime,
-            headers={"Accept-Ranges": "bytes", "Access-Control-Allow-Origin": "*"},
-        )
-
-    try:
-        info = await ytmusic_service.resolve_audio_stream(video_id)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Stream extraction failed: {exc}") from exc
+async def api_stream(
+    video_id: str,
+    request: Request,
+    title: str = Query(""),
+    artist: str = Query(""),
+    previewUrl: str = Query(""),
+):
+    """Serve offline audio, YouTube stream with Range support, or public catalog fallback."""
+    if video_id not in ("fallback", "direct"):
+        local_audio = download_service.resolve_local_audio_file(video_id)
+        if local_audio:
+            local_path, local_mime = local_audio
+            return FileResponse(
+                local_path,
+                media_type=local_mime,
+                headers={"Accept-Ranges": "bytes", "Access-Control-Allow-Origin": "*"},
+            )
 
     upstream = None
     client = None
-    # A direct URL can be valid while one YouTube player client's URL is denied
-    # by the egress region. Retry extraction with alternate clients on 403.
-    for attempt in range(2):
-        stream_url = info.get("url")
-        if not stream_url:
-            raise HTTPException(status_code=404, detail="No playable audio stream found")
+    info: dict[str, Any] = {}
+    stream_source = "ytmusic"
+    last_exc: Exception | None = None
+    range_header = request.headers.get("range")
 
-        upstream_headers = {
-            key: value
-            for key, value in (info.get("http_headers") or {}).items()
-            if key.lower() not in {"host", "range"}
-        }
-        upstream_headers.setdefault("User-Agent", "Mozilla/5.0")
-        range_header = request.headers.get("range")
-        if range_header:
-            upstream_headers["Range"] = range_header
-
-        client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True)
-        req = client.build_request("GET", stream_url, headers=upstream_headers)
-        upstream = await client.send(req, stream=True)
-        if upstream.status_code != 403 or attempt == 1:
-            break
-
-        await upstream.aclose()
-        await client.aclose()
+    if video_id not in ("fallback", "direct"):
         try:
-            info = await ytmusic_service.resolve_audio_stream(
-                video_id, player_clients=("android_vr", None)
-            )
+            info = await ytmusic_service.resolve_audio_stream(video_id)
+            for attempt in range(2):
+                stream_url = info.get("url")
+                if not stream_url:
+                    break
+                upstream_headers = {
+                    key: value
+                    for key, value in (info.get("http_headers") or {}).items()
+                    if key.lower() not in {"host", "range"}
+                }
+                upstream_headers.setdefault("User-Agent", "Mozilla/5.0")
+                if range_header:
+                    upstream_headers["Range"] = range_header
+
+                client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True)
+                req = client.build_request("GET", stream_url, headers=upstream_headers)
+                upstream = await client.send(req, stream=True)
+                if upstream.status_code < 400:
+                    break
+
+                await upstream.aclose()
+                await client.aclose()
+                upstream = None
+                client = None
+                if upstream_status_retry := (attempt == 0):
+                    info = await ytmusic_service.resolve_audio_stream(
+                        video_id, player_clients=("android_vr", "tv_embedded", None)
+                    )
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Stream extraction failed: {exc}") from exc
+            last_exc = exc
+            if upstream:
+                await upstream.aclose()
+            if client:
+                await client.aclose()
+            upstream = None
+            client = None
+
+    # Automatic fallback when YouTube rejects cloud/serverless IP or no videoId was given
+    if upstream is None:
+        meta_title, meta_artist = title.strip(), artist.strip()
+        if not meta_title and video_id not in ("fallback", "direct"):
+            meta_title, meta_artist = await sonora_service.fetch_youtube_oembed_meta(video_id)
+        fallback = await sonora_service.resolve_fallback_audio(
+            title=meta_title,
+            artist=meta_artist,
+            preview_url=previewUrl,
+        )
+        if fallback and fallback.get("url"):
+            fb_headers = {"User-Agent": "Mozilla/5.0"}
+            if range_header:
+                fb_headers["Range"] = range_header
+            client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True)
+            req = client.build_request("GET", fallback["url"], headers=fb_headers)
+            fb_resp = await client.send(req, stream=True)
+            if fb_resp.status_code < 400:
+                upstream = fb_resp
+                info = {"mime": fallback.get("mime", "audio/mp4")}
+                stream_source = f"fallback-{fallback.get('source', 'catalog')}"
+            else:
+                await fb_resp.aclose()
+                await client.aclose()
+                client = None
 
     if upstream is None or client is None:
-        raise HTTPException(status_code=502, detail="Unable to open upstream audio stream")
-    if upstream.status_code >= 400:
-        status_code = upstream.status_code
-        await upstream.aclose()
-        await client.aclose()
-        raise HTTPException(status_code=502, detail=f"Upstream audio returned {status_code}")
+        detail = f"Stream extraction failed: {last_exc}" if last_exc else "No playable audio stream found"
+        raise HTTPException(status_code=502, detail=detail)
 
     passthrough = {}
     for h in ("content-type", "content-length", "content-range", "accept-ranges"):
         if h in upstream.headers:
-            # Normalize names before adding defaults below. HTTP header names are
-            # case-insensitive, but dict keys are not; preserving lowercase here
-            # and then setting "Content-Type" created duplicate invalid MIME
-            # headers (for example: "audio/mp4, audio/mp4") in the response.
             passthrough[h.title()] = upstream.headers[h]
     passthrough.setdefault("Content-Type", info.get("mime", "audio/mp4"))
     passthrough.setdefault("Accept-Ranges", "bytes")
     passthrough["Access-Control-Allow-Origin"] = "*"
+    passthrough["X-SimpPod-Stream-Source"] = stream_source
 
     async def body_iter():
         try:

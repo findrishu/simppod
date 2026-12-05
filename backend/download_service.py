@@ -11,6 +11,8 @@ from typing import Any
 import httpx
 import yt_dlp
 
+from .ytmusic_service import _JS_RUNTIMES, get_ytdlp_cookiefile
+
 from . import db
 
 _MIME_MAP = {
@@ -49,7 +51,11 @@ def _download_audio_sync(video_id: str) -> tuple[Path, str, int]:
         "no_warnings": True,
         "noplaylist": True,
         "nocheckcertificate": True,
+        "js_runtimes": _JS_RUNTIMES,
     }
+    cookiefile = get_ytdlp_cookiefile()
+    if cookiefile:
+        opts["cookiefile"] = cookiefile
     url = f"https://www.youtube.com/watch?v={video_id}"
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=True)

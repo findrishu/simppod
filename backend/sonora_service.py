@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import secrets
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import httpx
 
@@ -364,3 +364,105 @@ async def fetch_subsonic_tracks(server_url: str, username: str, password: str, q
                 }
             )
         return tracks
+
+
+_FALLBACK_AUDIO_HOSTS = (
+    "audio-ssl.itunes.apple.com",
+    "aac.saavncdn.com",
+    "preview.saavncdn.com",
+)
+
+
+def is_allowed_fallback_audio(url: str) -> bool:
+    """Allow safe HTTPS CDN URLs for non-YouTube audio stream proxying."""
+    try:
+        parsed = urlparse(url.strip())
+    except Exception:
+        return False
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    return (
+        host in _FALLBACK_AUDIO_HOSTS
+        or host.endswith(".dzcdn.net")
+        or host.endswith(".audius.co")
+        or "audius" in host
+    )
+
+
+async def fetch_youtube_oembed_meta(video_id: str) -> tuple[str, str]:
+    """Fetch public YouTube oEmbed title and channel without bot gating."""
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            resp = await client.get(
+                "https://www.youtube.com/oembed",
+                params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
+            )
+            if resp.status_code == 200:
+                d = resp.json()
+                return str(d.get("title") or ""), str(d.get("author_name") or "")
+    except Exception:
+        pass
+    return "", ""
+
+
+async def resolve_fallback_audio(
+    title: str = "",
+    artist: str = "",
+    preview_url: str = "",
+) -> dict[str, str] | None:
+    """Resolve a public audio stream when direct YouTube extraction is unavailable."""
+    if preview_url and is_allowed_fallback_audio(preview_url):
+        mime = "audio/mpeg" if ".mp3" in preview_url.lower() else "audio/mp4"
+        return {"url": preview_url.strip(), "mime": mime, "source": "preview-url"}
+
+    clean_title = (title or "").strip()
+    clean_artist = (artist or "").split(",")[0].strip()
+    if not clean_title:
+        return None
+    query = f"{clean_title} {clean_artist}".strip()
+
+    async def _search_audius() -> dict[str, str] | None:
+        try:
+            async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+                r = await client.get(
+                    "https://discoveryprovider.audius.co/v1/tracks/search",
+                    params={"query": query, "app_name": "SimpPod", "limit": 3},
+                )
+                if r.status_code == 200:
+                    for tr in r.json().get("data") or []:
+                        tid = tr.get("id")
+                        tr_title = (tr.get("title") or "").lower()
+                        if tid and (clean_title.lower() in tr_title or tr_title in clean_title.lower()):
+                            return {
+                                "url": f"https://discoveryprovider.audius.co/v1/tracks/{tid}/stream?app_name=SimpPod",
+                                "mime": "audio/mpeg",
+                                "source": "audius",
+                            }
+        except Exception:
+            pass
+        return None
+
+    audius_hit, apple_hits, deezer_res = await asyncio.gather(
+        _search_audius(),
+        search_itunes_catalog(query, limit=4),
+        search_deezer(query, limit=4),
+        return_exceptions=True,
+    )
+
+    if isinstance(audius_hit, dict) and audius_hit.get("url"):
+        return audius_hit
+
+    if isinstance(apple_hits, list):
+        for tr in apple_hits:
+            pu = (tr.get("previewUrl") or "").strip()
+            if pu:
+                return {"url": pu, "mime": "audio/mp4", "source": "apple"}
+
+    if isinstance(deezer_res, dict):
+        for tr in deezer_res.get("tracks") or []:
+            pu = (tr.get("previewUrl") or "").strip()
+            if pu:
+                return {"url": pu, "mime": "audio/mpeg", "source": "deezer"}
+
+    return None
