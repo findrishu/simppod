@@ -508,14 +508,13 @@ async def api_stream(
         meta_title, meta_artist = title.strip(), artist.strip()
         if not meta_title and video_id not in ("fallback", "direct"):
             meta_title, meta_artist = await sonora_service.fetch_youtube_oembed_meta(video_id)
-        fallback = await sonora_service.resolve_fallback_audio(
+        candidates = await sonora_service.resolve_fallback_candidates(
             title=meta_title,
             artist=meta_artist,
             preview_url=previewUrl,
         )
-        candidates = [fallback] if fallback and fallback.get("url") else []
         if previewUrl and sonora_service.is_allowed_fallback_audio(previewUrl):
-            if not candidates or candidates[0]["url"] != previewUrl.strip():
+            if not any(c.get("url") == previewUrl.strip() for c in candidates):
                 pv_mime = "audio/mpeg" if ".mp3" in previewUrl.lower() else "audio/mp4"
                 candidates.append({"url": previewUrl.strip(), "mime": pv_mime, "source": "preview-url"})
         for fb in candidates:

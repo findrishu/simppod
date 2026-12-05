@@ -411,12 +411,12 @@ _FALLBACK_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
 _FALLBACK_TTL_SEC = 1800
 
 
-async def resolve_fallback_audio(
+async def resolve_fallback_candidates(
     title: str = "",
     artist: str = "",
     preview_url: str = "",
-) -> dict[str, str] | None:
-    """Resolve full-length public streams first, falling back to 30s catalog previews."""
+) -> list[dict[str, str]]:
+    """Resolve ordered fallback candidates: full-length public streams first, then 30s previews."""
     import re as _re
 
     raw_title = (title or "").strip()
@@ -428,18 +428,22 @@ async def resolve_fallback_audio(
     ).strip() or raw_title
     clean_artist = (artist or "").split(",")[0].strip()
     has_preview = bool(preview_url and is_allowed_fallback_audio(preview_url))
+    preview_entry: dict[str, str] | None = None
+    if has_preview:
+        pmime = "audio/mpeg" if ".mp3" in preview_url.lower() else "audio/mp4"
+        preview_entry = {"url": preview_url.strip(), "mime": pmime, "source": "preview-url"}
     if not clean_title:
-        if has_preview:
-            mime = "audio/mpeg" if ".mp3" in preview_url.lower() else "audio/mp4"
-            return {"url": preview_url.strip(), "mime": mime, "source": "preview-url"}
-        return None
+        return [preview_entry] if preview_entry else []
 
     query = f"{clean_title} {clean_artist}".strip()
     cache_key = f"{clean_title.lower()}|{clean_artist.lower()}"
     now = time.time()
     cached = _FALLBACK_CACHE.get(cache_key)
     if cached and (now - cached[0]) < _FALLBACK_TTL_SEC:
-        return cached[1]
+        items = list(cached[1]) if isinstance(cached[1], list) else [cached[1]]
+        if preview_entry and not any(x.get("url") == preview_entry["url"] for x in items):
+            items.append(preview_entry)
+        return items
 
     artist_tokens = [tok for tok in _re.split(r"[^a-z0-9]+", clean_artist.lower()) if len(tok) >= 3]
     wants_remix = any(w in raw_title.lower() for w in ("remix", "flip", "edit", "slowed"))
@@ -456,6 +460,8 @@ async def resolve_fallback_audio(
                     t_low = clean_title.lower()
                     for tr in r.json().get("data") or []:
                         tid = tr.get("id")
+                        if tr.get("is_streamable") is False:
+                            continue
                         dur = int(tr.get("duration") or 0)
                         tr_title = (tr.get("title") or "").lower()
                         user_name = ((tr.get("user") or {}).get("name") or "").lower()
@@ -488,11 +494,10 @@ async def resolve_fallback_audio(
 
     if has_preview:
         audius_hit = await _search_audius()
-        if isinstance(audius_hit, dict) and audius_hit.get("url"):
-            _FALLBACK_CACHE[cache_key] = (now, audius_hit)
-            return audius_hit
-        mime = "audio/mpeg" if ".mp3" in preview_url.lower() else "audio/mp4"
-        return {"url": preview_url.strip(), "mime": mime, "source": "preview-url"}
+        results = [audius_hit] if isinstance(audius_hit, dict) and audius_hit.get("url") else []
+        if preview_entry:
+            results.append(preview_entry)
+        return results
 
     audius_hit, apple_hits, deezer_res = await asyncio.gather(
         _search_audius(),
@@ -501,28 +506,38 @@ async def resolve_fallback_audio(
         return_exceptions=True,
     )
 
-    picked: dict[str, str] | None = None
+    results: list[dict[str, str]] = []
     if isinstance(audius_hit, dict) and audius_hit.get("url"):
-        picked = audius_hit
-    elif isinstance(apple_hits, list):
+        results.append(audius_hit)
+    if isinstance(apple_hits, list):
         for tr in apple_hits:
             pu = (tr.get("previewUrl") or "").strip()
             if pu:
-                picked = {"url": pu, "mime": "audio/mp4", "source": "apple"}
+                results.append({"url": pu, "mime": "audio/mp4", "source": "apple"})
                 break
-    if not picked and isinstance(deezer_res, dict):
+    if isinstance(deezer_res, dict):
         for tr in deezer_res.get("tracks") or []:
             pu = (tr.get("previewUrl") or "").strip()
             if pu:
-                picked = {"url": pu, "mime": "audio/mpeg", "source": "deezer"}
+                results.append({"url": pu, "mime": "audio/mpeg", "source": "deezer"})
                 break
-    if not picked and clean_artist:
+    if not any(x["source"] in ("apple", "deezer") for x in results) and clean_artist:
         for tr in await search_itunes_catalog(clean_title, limit=4):
             pu = (tr.get("previewUrl") or "").strip()
             if pu:
-                picked = {"url": pu, "mime": "audio/mp4", "source": "apple"}
+                results.append({"url": pu, "mime": "audio/mp4", "source": "apple"})
                 break
 
-    if picked:
-        _FALLBACK_CACHE[cache_key] = (now, picked)
-    return picked
+    if results:
+        _FALLBACK_CACHE[cache_key] = (now, results)
+    return results
+
+
+async def resolve_fallback_audio(
+    title: str = "",
+    artist: str = "",
+    preview_url: str = "",
+) -> dict[str, str] | None:
+    """Resolve the top-priority fallback audio stream for callers expecting a single match."""
+    cands = await resolve_fallback_candidates(title=title, artist=artist, preview_url=preview_url)
+    return cands[0] if cands else None

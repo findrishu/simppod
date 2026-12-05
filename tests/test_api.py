@@ -389,7 +389,7 @@ class SimpPodApiTests(unittest.TestCase):
             raise RuntimeError("Sign in to confirm you're not a bot")
 
         async def _ok_fallback(*_args, **_kwargs):
-            return {"url": "https://audio-ssl.itunes.apple.com/mock.m4a", "mime": "audio/mp4", "source": "apple"}
+            return [{"url": "https://audio-ssl.itunes.apple.com/mock.m4a", "mime": "audio/mp4", "source": "apple"}]
 
         class _FakeResp:
             status_code = 200
@@ -416,7 +416,7 @@ class SimpPodApiTests(unittest.TestCase):
 
         with (
             mock.patch.object(ytmusic_service, "resolve_audio_stream", side_effect=_fail_yt),
-            mock.patch.object(sonora_service, "resolve_fallback_audio", side_effect=_ok_fallback),
+            mock.patch.object(sonora_service, "resolve_fallback_candidates", side_effect=_ok_fallback),
             mock.patch("backend.main.httpx.AsyncClient", _FakeClient),
         ):
             r = self.client.get("/api/stream/Ddm7VUgw5Vw?title=Dilruba+Dilnasheen&artist=Test")
@@ -522,6 +522,54 @@ class SimpPodApiTests(unittest.TestCase):
         self.assertIsNotNone(res)
         self.assertEqual(res["source"], "audius")
         self.assertIn("/v1/tracks/aud123/stream", res["url"])
+
+    def test_fallback_skips_403_audius_onto_apple(self) -> None:
+        from backend import sonora_service
+
+        async def _fail_yt(*_args, **_kwargs):
+            raise RuntimeError("Sign in to confirm you're not a bot")
+
+        async def _cands(*_args, **_kwargs):
+            return [
+                {"url": "https://discoveryprovider.audius.co/v1/tracks/bad403/stream", "mime": "audio/mpeg", "source": "audius"},
+                {"url": "https://audio-ssl.itunes.apple.com/backup.m4a", "mime": "audio/mp4", "source": "apple"},
+            ]
+
+        class _FakeResp:
+            def __init__(self, code: int, body: bytes) -> None:
+                self.status_code = code
+                self._body = body
+                self.headers = {"content-type": "audio/mp4", "content-length": str(len(body)), "accept-ranges": "bytes"}
+
+            async def aiter_bytes(self, chunk_size: int = 65536):
+                yield self._body
+
+            async def aclose(self) -> None:
+                return None
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def build_request(self, method: str, url: str, headers=None):
+                return (method, url, headers)
+
+            async def send(self, req, stream: bool = True):
+                return _FakeResp(403, b"") if "audius" in req[1] else _FakeResp(200, b"APPLE_BACKUP_OK")
+
+            async def aclose(self) -> None:
+                return None
+
+        with (
+            mock.patch.object(ytmusic_service, "resolve_audio_stream", side_effect=_fail_yt),
+            mock.patch.object(sonora_service, "resolve_fallback_candidates", side_effect=_cands),
+            mock.patch("backend.main.httpx.AsyncClient", _FakeClient),
+        ):
+            r = self.client.get("/api/stream/fcnDmrtj6Sk?title=Dai+Dai&artist=Shakira")
+
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.content, b"APPLE_BACKUP_OK")
+        self.assertEqual(r.headers.get("x-simppod-stream-source"), "fallback-apple")
 
 
 if __name__ == "__main__":
