@@ -1583,6 +1583,28 @@ button { cursor: pointer; }
 }
 
 /* Full Cross-Device Responsiveness (Desktop, Tablet, Mobile) */
+.sp-skel-card {
+  width: 122px;
+  min-width: 122px;
+  height: 158px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(255,255,255,0.05) 25%, rgba(255,255,255,0.11) 50%, rgba(255,255,255,0.05) 75%);
+  background-size: 200% 100%;
+  animation: spSkelShimmer 1.3s ease-in-out infinite;
+}
+@keyframes spSkelShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.am-hscroll { -webkit-overflow-scrolling: touch; }
+.am-modal, .sp-onboard {
+  max-height: 88dvh;
+  overflow-y: auto;
+}
+@media (max-width: 1080px) {
+  :root { --sidebar-w: 176px; }
+  .am-main { padding: 16px 20px calc(var(--player-h) + 28px); }
+}
 @media (max-width: 900px) {
   .am-shell { grid-template-columns: 1fr !important; }
   .am-sidebar {

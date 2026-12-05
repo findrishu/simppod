@@ -211,7 +211,8 @@ async def api_artwork_proxy(url: str = Query(...)) -> Response:
 
 
 @app.get("/api/home")
-async def api_home(limit: int = Query(default=6, ge=1, le=12)) -> dict[str, Any]:
+async def api_home(response: Response, limit: int = Query(default=6, ge=1, le=12)) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=600"
     return await ytmusic_service.get_home_sections(limit=limit)
 
 
@@ -348,9 +349,11 @@ class SubsonicQuery(BaseModel):
 
 @app.get("/api/sonora/charts")
 async def api_sonora_charts(
+    response: Response,
     limit: int = Query(default=16, ge=1, le=30),
     country: str = Query(default="us", min_length=2, max_length=2),
 ) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=600"
     tracks = await sonora_service.get_deezer_charts(limit=limit, country=country)
     return {"tracks": tracks, "country": country.lower()}
 
@@ -997,7 +1000,8 @@ def _render_seo_html(request: Request, title: str, description: str, image: str 
     t_esc = html.escape(title)
     d_esc = html.escape(description)
     img_url = image or f"{str(request.base_url).rstrip('/')}/static/assets/simppod-logo.png"
-    og_img = f'<meta property="og:image" content="{html.escape(img_url)}" />'
+    img_esc = html.escape(img_url)
+    og_img = f'<meta property="og:image" content="{img_esc}" />\n  <meta name="twitter:image" content="{img_esc}" />'
     raw = raw.replace("<title>SimpPod — Apple Music Style Player</title>", f"<title>{t_esc}</title>")
     raw = raw.replace("__SEO_URL__", url).replace("__SEO_TITLE__", t_esc).replace("__SEO_DESC__", d_esc).replace("__SEO_IMAGE_META__", og_img)
     return HTMLResponse(content=raw)

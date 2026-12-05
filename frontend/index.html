@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>SimpPod — Apple Music Style Player</title>
+  <title>SimpPod — Music Streaming, Live Broadcast & Studio Audio Player</title>
   <meta name="description" content="__SEO_DESC__" />
-  <meta name="keywords" content="SimpPod, music streaming player, offline music download, listen together, live music broadcast, Web Audio equalizer, synced lyrics" />
+  <meta name="keywords" content="SimpPod, music streaming player, ad-free music player, listen together, live music broadcast, Web Audio equalizer, synced lyrics, PWA" />
+  <meta name="author" content="SimpPod" />
   <meta name="robots" content="index, follow" />
-  <meta name="theme-color" content="#09090d" />
+  <meta name="theme-color" content="#07080b" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -36,22 +37,29 @@
     "name": "SimpPod",
     "applicationCategory": "MusicApplication",
     "operatingSystem": "Windows, macOS, Linux, Android, iOS",
-    "description": "Local-first music streaming, offline downloads, Studio Audio DSP equalizer, synced lyrics, and live Listen Together broadcast rooms with real-time chat.",
+    "description": "Fast hybrid music streaming, Studio Audio DSP equalizer, synced lyrics, offline downloads, and live Listen Together broadcast rooms with real-time chat.",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
   }
   </script>
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261205aa" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" /></noscript>
+
+  <link rel="preload" href="/static/styles.css?v=20261205ab" as="style" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261205ab" />
+  <link rel="modulepreload" href="/static/app.js?v=20261205ab" />
+  <link rel="modulepreload" href="/static/dsp.js?v=20261205ab" />
   <script src="/static/vendor/react.production.min.js"></script>
   <script src="/static/vendor/react-dom.production.min.js"></script>
   <script src="/static/vendor/htm.umd.js"></script>
   <script src="/static/vendor/gsap.min.js"></script>
 </head>
 <body>
-  <div id="root"></div>
-  <script type="module" src="/static/app.js?v=20261205aa"></script>
+  <div id="root">
+    <div style="min-height:100vh;background:#07080b;color:#fff;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;opacity:.82;letter-spacing:.04em;font-size:14px;">Loading SimpPod…</div>
+  </div>
+  <script type="module" src="/static/app.js?v=20261205ab"></script>
 </body>
 </html>

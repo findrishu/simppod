@@ -127,8 +127,16 @@ def normalize_track(item: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+_HOME_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
+_HOME_TTL_SEC = 300
+
+
 async def get_home_sections(limit: int = 6) -> dict[str, Any]:
     """Fetch SimpMusic-style Home shelves, Charts, and Moods from YouTube Music."""
+    now = time.time()
+    cached = _HOME_CACHE.get(limit)
+    if cached and (now - cached[0]) < _HOME_TTL_SEC:
+        return cached[1]
 
     def _fetch() -> dict[str, Any]:
         shelves: list[dict[str, Any]] = []
@@ -211,7 +219,10 @@ async def get_home_sections(limit: int = 6) -> dict[str, Any]:
 
         return {"shelves": shelves, "charts": charts_tracks, "moods": moods[:20]}
 
-    return await asyncio.to_thread(_fetch)
+    data = await asyncio.to_thread(_fetch)
+    if data.get("shelves") or data.get("charts") or data.get("moods"):
+        _HOME_CACHE[limit] = (time.time(), data)
+    return data
 
 
 async def get_mood_browse(params: str = "", title: str = "") -> dict[str, list[dict[str, Any]]]:

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="frontend/assets/simppod-logo.png" width="110" alt="SimpPod Metallic Logo" />
+  <img src="frontend/assets/simppod-logo.png?v=2" width="120" alt="SimpPod Liquid Glass Logo" />
 </p>
 
 <h1 align="center">SimpPod</h1>

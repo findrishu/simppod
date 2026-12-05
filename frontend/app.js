@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205aa";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ab";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205aa";
+} from "/static/reactbits.js?v=20261205ab";
 
 const { useState, useEffect, useRef, useCallback } = React;
 const html = htm.bind(React.createElement);
@@ -185,9 +185,16 @@ function App() {
     setTimeout(() => setToastMsg((cur) => (cur === msg ? "" : cur)), 2600);
   }, []);
 
-  const [homeData, setHomeData] = useState({ shelves: [], charts: [], moods: [] });
-  const [sonoraCharts, setSonoraCharts] = useState([]);
-  const [rankedCharts, setRankedCharts] = useState([]);
+  const [homeData, setHomeData] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("simppod_home_cache_v1") || "null") || { shelves: [], charts: [], moods: [] }; } catch { return { shelves: [], charts: [], moods: [] }; }
+  });
+  const [sonoraCharts, setSonoraCharts] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("simppod_charts_cache_v1") || "[]"); } catch { return []; }
+  });
+  const [rankedCharts, setRankedCharts] = useState(() => {
+    try { return (JSON.parse(localStorage.getItem("simppod_home_cache_v1") || "null") || {}).charts || []; } catch { return []; }
+  });
+  const [homeLoading, setHomeLoading] = useState(() => !localStorage.getItem("simppod_home_cache_v1"));
   const [filteredAlbums, setFilteredAlbums] = useState([]);
   const [filterLoading, setFilterLoading] = useState(false);
   const [moodPlaylists, setMoodPlaylists] = useState(null);
@@ -468,12 +475,18 @@ function App() {
       fetch(`/api/sonora/charts?limit=12&country=${encodeURIComponent(cc)}`),
     ]);
     if (mlRes.status === "fulfilled" && mlRes.value.ok) setMlProfile(await mlRes.value.json());
-    if (sonRes.status === "fulfilled" && sonRes.value.ok) setSonoraCharts((await sonRes.value.json()).tracks || []);
+    if (sonRes.status === "fulfilled" && sonRes.value.ok) {
+      const sc = (await sonRes.value.json()).tracks || [];
+      setSonoraCharts(sc);
+      try { localStorage.setItem("simppod_charts_cache_v1", JSON.stringify(sc)); } catch {}
+    }
     if (homeRes.status === "fulfilled" && homeRes.value.ok) {
       const d = await homeRes.value.json();
       setHomeData(d);
       setRankedCharts(d.charts || []);
+      try { localStorage.setItem("simppod_home_cache_v1", JSON.stringify(d)); } catch {}
     }
+    setHomeLoading(false);
   }, [region]);
 
   const loadSharedPlaylists = useCallback(async (q = sharedFilter) => {
@@ -1121,8 +1134,8 @@ function App() {
             ? html`<video class=${`custom-theme-bg ${activeCustomTheme.lightText === false ? "is-light" : ""}`} src=${activeCustomTheme.mediaUrl} autoplay muted loop playsInline />`
             : html`<img class=${`custom-theme-bg ${activeCustomTheme.lightText === false ? "is-light" : ""}`} src=${activeCustomTheme.mediaUrl} alt="" />`
         )}
-        <video ref=${goldfishVidRef} class="theme-video-bg theme-video-goldfish" src="/videos/theme-goldfish.mp4" muted loop playsInline preload="auto" />
-        <video ref=${verdantVidRef} class="theme-video-bg theme-video-verdant" src="/videos/theme-verdant.mp4" muted loop playsInline preload="auto" />
+        <video ref=${goldfishVidRef} class="theme-video-bg theme-video-goldfish" src=${theme === "goldfish" ? "/videos/theme-goldfish.mp4" : undefined} muted loop playsInline preload="none" />
+        <video ref=${verdantVidRef} class="theme-video-bg theme-video-verdant" src=${theme === "verdant" ? "/videos/theme-verdant.mp4" : undefined} muted loop playsInline preload="none" />
         <div class="theme-video-scrim"></div>
         <div ref=${adaptiveBgRef} class="adaptive-art-bg" style=${{ backgroundImage: currentTrack?.thumbnail ? `url('${currentTrack.thumbnail}')` : "none" }}></div>
         ${(theme === "adaptive" || activeCustomTheme?.shader === "aurora") && html`
@@ -1360,17 +1373,19 @@ function App() {
               `}
 
               ${filterLoading ? html`
-                <div class="am-empty-picks">Updating recommendations for your filter...</div>
+                <div class="am-hscroll" style=${{ marginBottom: "8px" }}>${[0, 1, 2, 3, 4, 5].map((n) => html`<div key=${n} class="sp-skel-card"></div>`)}</div>
               ` : rankedCharts.length ? html`
                 <div class="am-hscroll" style=${{ marginBottom: "8px" }}>
                   ${rankedCharts.slice(0, 14).map((tr, i) => html`
                     <button key=${tr.videoId || i} class="am-card" onClick=${() => playTrack(tr, rankedCharts, i)}>
-                      <div class="am-cover-box"><img src=${tr.thumbnail || FALLBACK_ART} alt="" loading="lazy" /><span class="am-card-play">▶</span></div>
+                      <div class="am-cover-box"><img src=${tr.thumbnail || FALLBACK_ART} alt=${tr.title || "Track cover"} loading="lazy" decoding="async" /><span class="am-card-play">▶</span></div>
                       <div class="am-card-title">${tr.title}</div>
                       <div class="am-card-sub">${tr.artist}</div>
                     </button>
                   `)}
                 </div>
+              ` : homeLoading ? html`
+                <div class="am-hscroll" style=${{ marginBottom: "8px" }}>${[0, 1, 2, 3, 4, 5, 6].map((n) => html`<div key=${n} class="sp-skel-card"></div>`)}</div>
               ` : html`<div class="am-empty-picks">No matches yet — try another filter or Play Smart Mix.</div>`}
 
               ${filteredAlbums.length > 0 && html`
