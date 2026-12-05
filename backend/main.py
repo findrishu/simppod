@@ -1846,6 +1846,11 @@ class BroadcastChatReq(BaseModel):
     text: str = Field(..., min_length=1, max_length=500)
 
 
+class BroadcastJoinReq(BaseModel):
+    listenerName: str = Field(default="Listener", max_length=40)
+    bootstrap: dict[str, Any] | None = None
+
+
 @app.get("/api/broadcast/rooms")
 async def api_list_broadcast_rooms() -> dict[str, Any]:
     return {"rooms": broadcast_service.list_rooms()}
@@ -1870,6 +1875,18 @@ async def api_get_broadcast_room(room_id: str) -> dict[str, Any]:
     if not room:
         raise HTTPException(status_code=404, detail="Broadcast room not found")
     return {"room": room.to_snapshot()}
+
+
+@app.post("/api/broadcast/rooms/{room_id}/join")
+async def api_join_broadcast_room(room_id: str, body: BroadcastJoinReq) -> dict[str, Any]:
+    snap = broadcast_service.join_room_http(
+        room_id,
+        listener_name=body.listenerName,
+        bootstrap=body.bootstrap,
+    )
+    if not snap:
+        raise HTTPException(status_code=404, detail="Broadcast room not found")
+    return {"room": snap}
 
 
 @app.delete("/api/broadcast/rooms/{room_id}")

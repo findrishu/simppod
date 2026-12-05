@@ -151,6 +151,34 @@ def get_room(room_id: str) -> BroadcastRoom | None:
     return None
 
 
+def join_room_http(
+    room_id: str,
+    listener_name: str = "Listener",
+    bootstrap: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    rid = (room_id or "").strip().rstrip("/").split("/")[-1].split("?")[0].lower()
+    if not rid:
+        return None
+    room = get_room(rid)
+    if not room and isinstance(bootstrap, dict) and (
+        bootstrap.get("title") or bootstrap.get("hostName") or bootstrap.get("currentTrack")
+    ):
+        room = _hydrate_room({**bootstrap, "roomId": rid})
+        _ROOMS[room.room_id] = room
+    if not room:
+        return None
+    clean_name = (listener_name or "Listener").strip()[:40] or "Listener"
+    lkey = f"http_{clean_name.lower()}"
+    room.listeners[lkey] = clean_name
+    room.updated_at = time.time()
+    snap = room.to_snapshot()
+    try:
+        db.upsert_broadcast_room(room.room_id, snap)
+    except Exception:
+        pass
+    return snap
+
+
 def delete_room(room_id: str) -> BroadcastRoom | None:
     rid = (room_id or "").strip().rstrip("/").split("/")[-1].lower()
     target_key = next((k for k in _ROOMS if k.lower() == rid), None)
@@ -169,7 +197,7 @@ def sync_room_state(
     position_sec: float | None = None,
     queue: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    room = _ROOMS.get(room_id.strip())
+    room = get_room(room_id)
     if not room:
         return None
     if current_track is not None:

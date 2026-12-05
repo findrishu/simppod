@@ -1,10 +1,13 @@
 package com.simppod.player
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -22,6 +25,8 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -39,6 +44,8 @@ class MainActivity : AppCompatActivity() {
     private var adLoaded = false
 
     private val prefs by lazy { getSharedPreferences("simppod_prefs", MODE_PRIVATE) }
+    private var isBackgroundPlaying = false
+    private var notifAsked = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -190,6 +197,43 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun setPlaybackActive(playing: Boolean, title: String?, artist: String?) {
+            isBackgroundPlaying = playing
+            runOnUiThread {
+                try {
+                    if (playing) {
+                        if (!notifAsked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifAsked = true
+                            if (ContextCompat.checkSelfPermission(
+                                    this@MainActivity,
+                                    Manifest.permission.POST_NOTIFICATIONS,
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                ActivityCompat.requestPermissions(
+                                    this@MainActivity,
+                                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                    901,
+                                )
+                            }
+                        }
+                        val svcIntent = Intent(this@MainActivity, PlaybackService::class.java).apply {
+                            action = PlaybackService.ACTION_UPDATE
+                            putExtra(PlaybackService.EXTRA_TITLE, title ?: "SimpPod")
+                            putExtra(PlaybackService.EXTRA_ARTIST, artist ?: "SimpPod")
+                        }
+                        ContextCompat.startForegroundService(this@MainActivity, svcIntent)
+                    } else {
+                        val stopIntent = Intent(this@MainActivity, PlaybackService::class.java).apply {
+                            action = PlaybackService.ACTION_STOP
+                        }
+                        startService(stopIntent)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun openServerConfig() {
             runOnUiThread {
                 val input = EditText(this@MainActivity).apply {
@@ -220,7 +264,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+        webView.resumeTimers()
+    }
+
     override fun onDestroy() {
+        try {
+            if (!isBackgroundPlaying) {
+                stopService(Intent(this, PlaybackService::class.java))
+            }
+        } catch (_: Exception) {
+        }
         adView?.destroy()
         super.onDestroy()
     }

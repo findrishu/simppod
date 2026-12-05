@@ -1137,10 +1137,13 @@ button { cursor: pointer; }
 }
 .am-full-bg {
   position: absolute;
-  inset: -60px;
+  inset: -48px;
   background-size: cover;
   background-position: center;
-  filter: blur(75px) saturate(1.5) brightness(0.38);
+  filter: blur(52px) saturate(1.45) brightness(0.38);
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  pointer-events: none;
   z-index: 0;
 }
 .am-full-inner {
@@ -1243,6 +1246,8 @@ button { cursor: pointer; }
   gap: 20px;
   scroll-behavior: smooth;
   scrollbar-width: none;
+  contain: layout style;
+  transform: translate3d(0, 0, 0);
 }
 .am-lyrics-scroll::-webkit-scrollbar { display: none; }
 .am-lyric {
@@ -1251,21 +1256,21 @@ button { cursor: pointer; }
   font-size: clamp(22px, 2.7vw, 31px);
   font-weight: 700;
   line-height: 1.28;
-  color: rgba(255, 255, 255, 0.28);
-  filter: blur(0.8px);
+  color: #ffffff;
+  opacity: 0.34;
   cursor: pointer;
+  transform: translate3d(0, 0, 0);
   transform-origin: left center;
-  transition: color 0.25s ease, transform 0.25s ease, filter 0.25s ease, opacity 0.25s ease;
+  transition: opacity 0.22s ease, transform 0.22s ease;
 }
 .am-lyric:hover {
-  color: rgba(255, 255, 255, 0.72);
-  filter: blur(0px);
+  opacity: 0.78;
 }
 .am-lyric.active {
   color: #ffffff;
-  filter: blur(0px);
-  transform: scale(1.04);
-  text-shadow: 0 4px 24px rgba(255, 255, 255, 0.22);
+  opacity: 1;
+  transform: translate3d(4px, 0, 0) scale(1.03);
+  text-shadow: 0 2px 18px rgba(255, 255, 255, 0.2);
 }
 .am-lyric.active::before {
   content: "";

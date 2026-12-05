@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ao";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ap";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,79 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205ao";
+} from "/static/reactbits.js?v=20261205ap";
+
+const encodeRoomShare = (room) => {
+  if (!room?.roomId) return "";
+  try {
+    const minimal = {
+      roomId: room.roomId,
+      title: room.title || "Listening Room",
+      hostName: room.hostName || "Host",
+      currentTrack: room.currentTrack || null,
+      isPlaying: Boolean(room.isPlaying),
+      positionSec: Number(room.positionSec || 0),
+      queue: Array.isArray(room.queue) ? room.queue.slice(0, 12) : [],
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(minimal));
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  } catch {
+    return "";
+  }
+};
+
+const parseRoomInvite = (rawInput) => {
+  const s = String(rawInput || "").trim();
+  if (!s) return { roomId: "", bootstrap: null };
+  let roomId = "";
+  let bootstrap = null;
+  try {
+    const url = new URL(s.startsWith("http") ? s : `https://simppod.local/${s.replace(/^\/+/, "")}`);
+    const m = url.pathname.match(/\/listen\/([^/?#]+)/i);
+    const qRoom = url.searchParams.get("room");
+    if (m?.[1]) roomId = m[1];
+    else if (qRoom) roomId = qRoom;
+    else {
+      const segs = url.pathname.split("/").filter(Boolean);
+      roomId = segs[segs.length - 1] || "";
+    }
+    const rTok = url.searchParams.get("r");
+    if (rTok) {
+      const pad = "=".repeat((4 - (rTok.length % 4)) % 4);
+      const bin = atob(rTok.replace(/-/g, "+").replace(/_/g, "/") + pad);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      bootstrap = JSON.parse(new TextDecoder().decode(bytes));
+    }
+  } catch {
+    roomId = s.replace(/\/+$/, "").split("/").pop().split("?")[0];
+  }
+  return { roomId: String(roomId || "").trim().toLowerCase(), bootstrap };
+};
+
+const copyTextSafe = async (text) => {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+};
 
 const isMobileViewport = typeof window !== "undefined" && window.innerWidth <= 768;
 const isLowPowerDevice = Boolean(
@@ -252,7 +324,7 @@ function App() {
   const offlineBlobUrlRef = useRef(null);
   const offlineThumbUrlRef = useRef(null);
   const [downloadingKeys, setDownloadingKeys] = useState({});
-  const [appVersion, setAppVersion] = useState("1.2.0");
+  const [appVersion, setAppVersion] = useState("1.2.6");
   const [lanUrls, setLanUrls] = useState([]);
   const [adsConfig, setAdsConfig] = useState(null);
   const [siteConfig, setSiteConfig] = useState(null);
@@ -467,9 +539,6 @@ function App() {
         return;
       }
       lastBeatTick = now;
-      if (audioRef.current && showFull) {
-        setCurTime(audioRef.current.currentTime || 0);
-      }
       const { isBeat, pulse, bass, energy } = dspRef.current.detectBeat();
       beatSignalRef.current = beatPulseOn ? { isBeat, pulse, bass, energy: energy || 0 } : { isBeat: false, pulse: 0, bass: 0, energy: 0 };
       if (beatPulseOn) {
@@ -482,7 +551,6 @@ function App() {
         if (scaleGold && theme === "goldfish") scaleGold(1 + pulse * 0.04);
         if (scaleVerd && theme === "verdant") scaleVerd(1 + pulse * 0.04);
         if (scaleArt && showFull) scaleArt(1 + pulse * 0.045);
-        if (fullBgRef.current && showFull) fullBgRef.current.style.transform = `scale(${1 + Math.max(bass, pulse * 0.6) * 0.08})`;
       }
     };
     rafId = requestAnimationFrame(tick);
@@ -706,15 +774,25 @@ function App() {
   }, []);
 
   const connectBroadcastRoom = useCallback(async (rawRoomOrUrl, asHost = false) => {
-    const cleaned = String(rawRoomOrUrl || "").trim().replace(/\/+$/, "").split("/").pop().split("?")[0];
+    const { roomId: cleaned, bootstrap } = parseRoomInvite(rawRoomOrUrl);
     if (!cleaned) { showToast("Enter a room code or invite link"); return; }
     if (wsRef.current) { try { wsRef.current.close(); } catch {} wsRef.current = null; }
     localStorage.setItem("simppod_name", listenerName || "Listener");
     setIsRoomHost(asHost);
 
-    const res = await fetch(`/api/broadcast/rooms/${encodeURIComponent(cleaned)}`);
-    if (!res.ok) { showToast("Room not found — check the code or link"); return; }
-    const initialSnap = (await res.json()).room;
+    let initialSnap = null;
+    try {
+      const res = await fetch(`/api/broadcast/rooms/${encodeURIComponent(cleaned)}/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ listenerName: listenerName || "Listener", bootstrap }),
+      });
+      if (res.ok) initialSnap = (await res.json()).room;
+    } catch {}
+    if (!initialSnap) {
+      showToast("Room not found — check the code or link");
+      return;
+    }
     setActiveRoom(initialSnap);
     setJoinCodeInput("");
     navigateTo("broadcast");
@@ -759,21 +837,30 @@ function App() {
     if (chatBoxRef.current) chatBoxRef.current.scrollTop = chatBoxRef.current.scrollHeight;
   }, [activeRoom?.chat?.length]);
 
-  // Register Service Worker + AudioContext background resume
+  // Register Service Worker + AudioContext & Background Playback Keepalive
   useEffect(() => {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
-    const onVis = () => {
-      if (!document.hidden && isPlaying) {
-        dspRef.current?.ctx?.resume().catch(() => {});
-      }
+    const ensureAudioAwake = () => {
+      try {
+        if (dspRef.current?.ctx?.state === "suspended") {
+          dspRef.current.ctx.resume().catch(() => {});
+        }
+        if (isPlaying && audioRef.current?.paused && currentTrack) {
+          audioRef.current.play().catch(() => {});
+        }
+      } catch {}
     };
-    document.addEventListener("visibilitychange", onVis);
+    document.addEventListener("visibilitychange", ensureAudioAwake);
+    window.addEventListener("focus", ensureAudioAwake);
+    window.addEventListener("pageshow", ensureAudioAwake);
     return () => {
-      document.removeEventListener("visibilitychange", onVis);
+      document.removeEventListener("visibilitychange", ensureAudioAwake);
+      window.removeEventListener("focus", ensureAudioAwake);
+      window.removeEventListener("pageshow", ensureAudioAwake);
     };
-  }, [isPlaying]);
+  }, [isPlaying, currentTrack]);
 
   // Give tactile feedback where supported and a visual pulse on every device.
   useEffect(() => {
@@ -881,7 +968,7 @@ function App() {
     if (sid) { loadSharedPlaylists(""); openSharedDetail(sid, true); }
     const lm = location.pathname.match(/^\/listen\/([^/]+)/);
     const rid = lm?.[1] || new URLSearchParams(location.search).get("room");
-    if (rid) connectBroadcastRoom(rid, false);
+    if (rid) connectBroadcastRoom(location.href, false);
     if (location.pathname.startsWith("/admin") || new URLSearchParams(location.search).get("admin") === "1") {
       navigateTo("admin");
     }
@@ -1339,6 +1426,13 @@ function App() {
       navigator.mediaSession.setActionHandler("seekto", (d) => { if (audioRef.current && d.seekTime != null) audioRef.current.currentTime = d.seekTime; });
       navigator.mediaSession.setActionHandler("seekbackward", () => { if (audioRef.current) audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 10); });
       navigator.mediaSession.setActionHandler("seekforward", () => { if (audioRef.current) audioRef.current.currentTime += 10; });
+      try {
+        window.SimpPodAndroid?.setPlaybackActive?.(
+          Boolean(isPlaying && currentTrack),
+          String(currentTrack.title || "SimpPod"),
+          String(currentTrack.artist || "SimpPod")
+        );
+      } catch {}
     } catch {}
   }, [currentTrack, isPlaying, playNext]);
 
@@ -1368,22 +1462,34 @@ function App() {
   // Periodic HTTP fallback polling when WebSocket is disconnected on mobile/serverless
   useEffect(() => {
     if (!activeRoom?.roomId) return;
+    let missCount = 0;
     const timer = setInterval(async () => {
       if (wsRef.current?.readyState === 1) return;
       try {
         const r = await fetch(`/api/broadcast/rooms/${encodeURIComponent(activeRoom.roomId)}`);
         if (r.status === 404) {
+          missCount += 1;
+          if (isRoomHost && activeRoom) {
+            const re = await fetch(`/api/broadcast/rooms/${encodeURIComponent(activeRoom.roomId)}/join`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ listenerName: listenerName || "Host", bootstrap: activeRoom }),
+            });
+            if (re.ok) { missCount = 0; setActiveRoom((await re.json()).room); return; }
+          }
+          if (missCount < 3) return;
           setActiveRoom(null);
           setIsRoomHost(false);
           fetchBroadcastRooms();
           showToast("Room closed by host");
           return;
         }
+        missCount = 0;
         if (r.ok) setActiveRoom((await r.json()).room);
       } catch {}
     }, 2000);
     return () => clearInterval(timer);
-  }, [activeRoom?.roomId, fetchBroadcastRooms, showToast]);
+  }, [activeRoom?.roomId, isRoomHost, listenerName, fetchBroadcastRooms, showToast]);
 
   const activeVerseText = lyrics.synced && activeLyricIdx >= 0
     ? lyrics.lines[activeLyricIdx]?.text
@@ -2415,10 +2521,13 @@ function App() {
                         <div class="am-section-sub">Code: <span class="mono">${activeRoom.roomId}</span> · ${(activeRoom.listeners || []).length} listening</div>
                       </div>
                       <div style=${{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                        <button class="am-btn am-btn-sm" onClick=${() => {
-                          const base = lanUrls[0] ? lanUrls[0].replace(/\/player$/, "") : location.origin;
-                          navigator.clipboard?.writeText(`${base}/listen/${activeRoom.roomId}`);
-                          showToast("Invite link copied");
+                        <button class="am-btn am-btn-sm" onClick=${async () => {
+                          const isLocalHost = ["localhost", "127.0.0.1", "0.0.0.0"].includes(location.hostname);
+                          const base = (isLocalHost && lanUrls[0]) ? lanUrls[0].replace(/\/player$/, "") : location.origin;
+                          const rTok = encodeRoomShare(activeRoom);
+                          const inviteUrl = `${base}/listen/${encodeURIComponent(activeRoom.roomId)}${rTok ? `?r=${encodeURIComponent(rTok)}` : ""}`;
+                          const ok = await copyTextSafe(inviteUrl);
+                          showToast(ok ? "Invite link copied" : `Invite: ${activeRoom.roomId}`);
                         }}>Copy Link</button>
                         <button class="am-btn am-btn-sm" onClick=${leaveBroadcastRoom}>Leave Room</button>
                         <button class="am-btn am-btn-sm" style=${{ color: "var(--accent)", borderColor: "var(--accent)" }} onClick=${async () => {

@@ -993,6 +993,37 @@ class SimpPodApiTests(unittest.TestCase):
         self.assertIn("_320.mp4", cands[0]["url"])
         self.assertEqual(cands[-1]["source"], "preview-url")
 
+    def test_broadcast_join_and_cross_instance_hydration(self) -> None:
+        r = self.client.post(
+            "/api/broadcast/rooms/live-cold99/join",
+            json={
+                "listenerName": "Rishu",
+                "bootstrap": {
+                    "roomId": "live-cold99",
+                    "title": "Late Night Jam",
+                    "hostName": "HostA",
+                    "isPlaying": True,
+                    "positionSec": 42.5,
+                    "currentTrack": {"videoId": "abc12345678", "title": "Song X", "artist": "Artist Y"},
+                },
+            },
+        )
+        self.assertEqual(r.status_code, 200)
+        room = r.json()["room"]
+        self.assertEqual(room["roomId"], "live-cold99")
+        self.assertEqual(room["title"], "Late Night Jam")
+        names = [l["name"] for l in room["listeners"]]
+        self.assertIn("Rishu", names)
+
+        g = self.client.get("/api/broadcast/rooms/live-cold99")
+        self.assertEqual(g.status_code, 200)
+
+        missing = self.client.post(
+            "/api/broadcast/rooms/live-nonexistent/join",
+            json={"listenerName": "Guest"},
+        )
+        self.assertEqual(missing.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()
