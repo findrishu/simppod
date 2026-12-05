@@ -544,6 +544,12 @@ async def get_ytm_lyrics(video_id: str) -> dict[str, Any] | None:
 
 _BOT_BLOCKED_UNTIL = 0.0
 _TRACK_VID_CACHE: dict[str, tuple[float, str]] = {}
+DEFAULT_PLAYER_CLIENTS: tuple[str | None, ...] = ("android", "android_vr", "tv_embedded", None)
+
+
+def invalidate_cached_stream(video_id: str) -> None:
+    """Drop a cached stream entry if upstream CDN rejects it."""
+    _STREAM_CACHE.pop(video_id, None)
 
 
 async def resolve_video_id_for_track(title: str, artist: str = "") -> str | None:
@@ -555,10 +561,13 @@ async def resolve_video_id_for_track(title: str, artist: str = "") -> str | None
     cached = _TRACK_VID_CACHE.get(key)
     if cached and (now - cached[0]) < 1800:
         return cached[1]
-    res = await search_ytmusic(f"{title} {artist}".strip(), filter_type="songs", limit=2)
+    clean_title = re.sub(r"\s*[\(\[](?:feat\.|ft\.|with|from\s)[^\)\]]*[\)\]]", "", title, flags=re.I).strip() or title
+    primary_artist = (artist or "").split(",")[0].strip()
+    query = f"{clean_title} {primary_artist}".strip()
+    res = await search_ytmusic(query, filter_type="songs", limit=2)
     tracks = res.get("tracks") or []
     if not tracks:
-        res = await search_ytmusic(f"{title} {artist}".strip(), limit=2)
+        res = await search_ytmusic(query, limit=2)
         tracks = res.get("tracks") or []
     vid = tracks[0].get("videoId") if tracks else None
     if vid:
@@ -586,7 +595,8 @@ async def resolve_audio_stream(
         global _BOT_BLOCKED_UNTIL
         last_error: Exception | None = None
         info = None
-        for player_client in player_clients or ("android_vr", None, "tv_embedded"):
+        used_client: str = "default"
+        for player_client in player_clients or DEFAULT_PLAYER_CLIENTS:
             opts: dict[str, Any] = {
                 "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio[protocol^=http]/bestaudio/best",
                 "quiet": True,
@@ -606,6 +616,7 @@ async def resolve_audio_stream(
                 cand_url = (cand or {}).get("url") or (((cand or {}).get("requested_formats") or [{}])[-1].get("url"))
                 if cand and cand_url and "manifest.googlevideo.com" not in cand_url:
                     info = cand
+                    used_client = player_client or "default"
                     _BOT_BLOCKED_UNTIL = 0.0
                     break
             except Exception as exc:
@@ -634,10 +645,11 @@ async def resolve_audio_stream(
             "abr": info.get("abr"),
             "duration": info.get("duration") or 0,
             "http_headers": info.get("http_headers") or {},
+            "player_client": used_client,
         }
         return result
 
     data = await asyncio.to_thread(_extract)
-    if data.get("url") and player_clients is None:
+    if data.get("url"):
         _STREAM_CACHE[video_id] = (now, data)
     return data

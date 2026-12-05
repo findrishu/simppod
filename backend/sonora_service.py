@@ -416,42 +416,83 @@ async def resolve_fallback_audio(
     artist: str = "",
     preview_url: str = "",
 ) -> dict[str, str] | None:
-    """Resolve a public audio stream when direct YouTube extraction is unavailable."""
-    if preview_url and is_allowed_fallback_audio(preview_url):
-        mime = "audio/mpeg" if ".mp3" in preview_url.lower() else "audio/mp4"
-        return {"url": preview_url.strip(), "mime": mime, "source": "preview-url"}
+    """Resolve full-length public streams first, falling back to 30s catalog previews."""
+    import re as _re
 
-    clean_title = (title or "").strip()
+    raw_title = (title or "").strip()
+    clean_title = _re.sub(
+        r"\s*[\(\[](?:feat\.|ft\.|with|from\s|make my wish)[^\)\]]*[\)\]]",
+        "",
+        raw_title,
+        flags=_re.I,
+    ).strip() or raw_title
     clean_artist = (artist or "").split(",")[0].strip()
+    has_preview = bool(preview_url and is_allowed_fallback_audio(preview_url))
     if not clean_title:
+        if has_preview:
+            mime = "audio/mpeg" if ".mp3" in preview_url.lower() else "audio/mp4"
+            return {"url": preview_url.strip(), "mime": mime, "source": "preview-url"}
         return None
+
     query = f"{clean_title} {clean_artist}".strip()
-    cache_key = query.lower()
+    cache_key = f"{clean_title.lower()}|{clean_artist.lower()}"
     now = time.time()
     cached = _FALLBACK_CACHE.get(cache_key)
     if cached and (now - cached[0]) < _FALLBACK_TTL_SEC:
         return cached[1]
 
+    artist_tokens = [tok for tok in _re.split(r"[^a-z0-9]+", clean_artist.lower()) if len(tok) >= 3]
+    wants_remix = any(w in raw_title.lower() for w in ("remix", "flip", "edit", "slowed"))
+
     async def _search_audius() -> dict[str, str] | None:
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(4.5, connect=3.0)) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(4.0, connect=2.5)) as client:
                 r = await client.get(
                     "https://discoveryprovider.audius.co/v1/tracks/search",
-                    params={"query": query, "app_name": "SimpPod", "limit": 3},
+                    params={"query": query, "app_name": "SimpPod", "limit": 5},
                 )
                 if r.status_code == 200:
+                    candidates: list[tuple[int, dict[str, str]]] = []
+                    t_low = clean_title.lower()
                     for tr in r.json().get("data") or []:
                         tid = tr.get("id")
+                        dur = int(tr.get("duration") or 0)
                         tr_title = (tr.get("title") or "").lower()
-                        if tid and (clean_title.lower() in tr_title or tr_title in clean_title.lower()):
-                            return {
-                                "url": f"https://discoveryprovider.audius.co/v1/tracks/{tid}/stream?app_name=SimpPod",
-                                "mime": "audio/mpeg",
-                                "source": "audius",
-                            }
+                        user_name = ((tr.get("user") or {}).get("name") or "").lower()
+                        if not tid or (dur and dur < 60):
+                            continue
+                        if not (t_low in tr_title or tr_title in t_low):
+                            continue
+                        hay = f"{tr_title} {user_name}"
+                        artist_ok = not artist_tokens or any(tok in hay for tok in artist_tokens)
+                        if not artist_ok:
+                            continue
+                        is_remix = any(w in tr_title for w in ("remix", "flip", "bootleg"))
+                        score = (0 if (is_remix and not wants_remix) else 2) + (1 if dur >= 120 else 0)
+                        candidates.append(
+                            (
+                                score,
+                                {
+                                    "url": f"https://discoveryprovider.audius.co/v1/tracks/{tid}/stream?app_name=SimpPod",
+                                    "mime": "audio/mpeg",
+                                    "source": "audius",
+                                },
+                            )
+                        )
+                    if candidates:
+                        candidates.sort(key=lambda pair: pair[0], reverse=True)
+                        return candidates[0][1]
         except Exception:
             pass
         return None
+
+    if has_preview:
+        audius_hit = await _search_audius()
+        if isinstance(audius_hit, dict) and audius_hit.get("url"):
+            _FALLBACK_CACHE[cache_key] = (now, audius_hit)
+            return audius_hit
+        mime = "audio/mpeg" if ".mp3" in preview_url.lower() else "audio/mp4"
+        return {"url": preview_url.strip(), "mime": mime, "source": "preview-url"}
 
     audius_hit, apple_hits, deezer_res = await asyncio.gather(
         _search_audius(),
@@ -474,6 +515,12 @@ async def resolve_fallback_audio(
             pu = (tr.get("previewUrl") or "").strip()
             if pu:
                 picked = {"url": pu, "mime": "audio/mpeg", "source": "deezer"}
+                break
+    if not picked and clean_artist:
+        for tr in await search_itunes_catalog(clean_title, limit=4):
+            pu = (tr.get("previewUrl") or "").strip()
+            if pu:
+                picked = {"url": pu, "mime": "audio/mp4", "source": "apple"}
                 break
 
     if picked:

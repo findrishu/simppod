@@ -449,11 +449,13 @@ async def api_stream(
 
     if resolved_vid not in ("fallback", "direct"):
         try:
+            tried_clients: set[str] = set()
             info = await ytmusic_service.resolve_audio_stream(resolved_vid)
-            for attempt in range(2):
+            for _attempt in range(3):
                 stream_url = info.get("url")
                 if not stream_url:
                     break
+                tried_clients.add(str(info.get("player_client") or "default"))
                 upstream_headers = {
                     key: value
                     for key, value in (info.get("http_headers") or {}).items()
@@ -482,10 +484,16 @@ async def api_stream(
                 await client.aclose()
                 upstream = None
                 client = None
-                if attempt == 0:
-                    info = await ytmusic_service.resolve_audio_stream(
-                        resolved_vid, player_clients=(None, "tv_embedded")
-                    )
+                ytmusic_service.invalidate_cached_stream(resolved_vid)
+                remaining = tuple(
+                    c for c in ytmusic_service.DEFAULT_PLAYER_CLIENTS
+                    if (c or "default") not in tried_clients
+                )
+                if not remaining:
+                    break
+                info = await ytmusic_service.resolve_audio_stream(
+                    resolved_vid, player_clients=remaining
+                )
         except Exception as exc:
             last_exc = exc
             if upstream:
@@ -505,21 +513,26 @@ async def api_stream(
             artist=meta_artist,
             preview_url=previewUrl,
         )
-        if fallback and fallback.get("url"):
+        candidates = [fallback] if fallback and fallback.get("url") else []
+        if previewUrl and sonora_service.is_allowed_fallback_audio(previewUrl):
+            if not candidates or candidates[0]["url"] != previewUrl.strip():
+                pv_mime = "audio/mpeg" if ".mp3" in previewUrl.lower() else "audio/mp4"
+                candidates.append({"url": previewUrl.strip(), "mime": pv_mime, "source": "preview-url"})
+        for fb in candidates:
             fb_headers = {"User-Agent": "Mozilla/5.0"}
             if range_header:
                 fb_headers["Range"] = range_header
             client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True)
-            req = client.build_request("GET", fallback["url"], headers=fb_headers)
+            req = client.build_request("GET", fb["url"], headers=fb_headers)
             fb_resp = await client.send(req, stream=True)
             if fb_resp.status_code < 400:
                 upstream = fb_resp
-                info = {"mime": fallback.get("mime", "audio/mp4")}
-                stream_source = f"fallback-{fallback.get('source', 'catalog')}"
-            else:
-                await fb_resp.aclose()
-                await client.aclose()
-                client = None
+                info = {"mime": fb.get("mime", "audio/mp4")}
+                stream_source = f"fallback-{fb.get('source', 'catalog')}"
+                break
+            await fb_resp.aclose()
+            await client.aclose()
+            client = None
 
     if upstream is None or client is None:
         detail = f"Stream extraction failed: {last_exc}" if last_exc else "No playable audio stream found"

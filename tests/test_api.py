@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -424,6 +425,103 @@ class SimpPodApiTests(unittest.TestCase):
         self.assertEqual(r.content, b"FAKE_M4A_OK!")
         self.assertEqual(r.headers.get("x-simppod-stream-source"), "fallback-apple")
         self.assertEqual(r.headers.get("access-control-allow-origin"), "*")
+
+    def test_stream_retries_other_player_client_on_403(self) -> None:
+        calls: list[tuple | None] = []
+
+        async def _fake_resolve(_vid: str, *, player_clients=None):
+            calls.append(player_clients)
+            if player_clients is None:
+                return {
+                    "url": "https://cdn.example/vr403",
+                    "mime": "audio/mp4",
+                    "http_headers": {},
+                    "player_client": "android_vr",
+                }
+            return {
+                "url": "https://cdn.example/android206",
+                "mime": "video/mp4",
+                "http_headers": {},
+                "player_client": "android",
+            }
+
+        class _FakeResp:
+            def __init__(self, code: int, body: bytes) -> None:
+                self.status_code = code
+                self._body = body
+                self.headers = {"content-type": "video/mp4", "content-length": str(len(body)), "accept-ranges": "bytes"}
+
+            async def aiter_bytes(self, chunk_size: int = 65536):
+                yield self._body
+
+            async def aclose(self) -> None:
+                return None
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def build_request(self, method: str, url: str, headers=None):
+                return (method, url, headers)
+
+            async def send(self, req, stream: bool = True):
+                return _FakeResp(403, b"") if "vr403" in req[1] else _FakeResp(206, b"FULL_TRACK_BYTES")
+
+            async def aclose(self) -> None:
+                return None
+
+        with (
+            mock.patch.object(ytmusic_service, "resolve_audio_stream", side_effect=_fake_resolve),
+            mock.patch("backend.main.httpx.AsyncClient", _FakeClient),
+        ):
+            r = self.client.get("/api/stream/7J_ZuBML4VY?title=Through+The+White")
+
+        self.assertEqual(r.status_code, 206)
+        self.assertEqual(r.content, b"FULL_TRACK_BYTES")
+        self.assertEqual(r.headers.get("x-simppod-stream-source"), "ytmusic")
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("android_vr", calls[1])
+
+    def test_audius_preferred_over_30s_preview_url(self) -> None:
+        from backend import sonora_service
+
+        class _FakeAudiusClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url: str, params=None):
+                resp = mock.MagicMock()
+                resp.status_code = 200
+                resp.json.return_value = {
+                    "data": [
+                        {
+                            "id": "aud123",
+                            "title": "Choosin' Texas",
+                            "duration": 215,
+                            "user": {"name": "Ella Langley"},
+                        }
+                    ]
+                }
+                return resp
+
+        sonora_service._FALLBACK_CACHE.clear()
+        with mock.patch("backend.sonora_service.httpx.AsyncClient", _FakeAudiusClient):
+            res = asyncio.run(
+                sonora_service.resolve_fallback_audio(
+                    title="Choosin' Texas",
+                    artist="Ella Langley",
+                    preview_url="https://audio-ssl.itunes.apple.com/itunes-assets/30sec.m4a",
+                )
+            )
+        self.assertIsNotNone(res)
+        self.assertEqual(res["source"], "audius")
+        self.assertIn("/v1/tracks/aud123/stream", res["url"])
 
 
 if __name__ == "__main__":
