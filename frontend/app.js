@@ -252,7 +252,7 @@ function App() {
   const offlineBlobUrlRef = useRef(null);
   const offlineThumbUrlRef = useRef(null);
   const [downloadingKeys, setDownloadingKeys] = useState({});
-  const [appVersion, setAppVersion] = useState("1.1.4");
+  const [appVersion, setAppVersion] = useState("1.2.0");
   const [lanUrls, setLanUrls] = useState([]);
   const [adsConfig, setAdsConfig] = useState(null);
   const [siteConfig, setSiteConfig] = useState(null);
