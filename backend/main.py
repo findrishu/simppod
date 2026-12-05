@@ -270,6 +270,28 @@ async def api_ads_stats() -> dict[str, Any]:
     return {"stats": db.get_ad_stats()}
 
 
+class AppRatingReq(BaseModel):
+    raterId: str = Field(default="", max_length=64)
+    stars: int = Field(..., ge=1, le=5)
+    name: str = Field(default="Listener", max_length=40)
+    comment: str = Field(default="", max_length=240)
+
+
+@app.get("/api/ratings/summary")
+async def api_ratings_summary() -> dict[str, Any]:
+    return db.get_rating_summary()
+
+
+@app.post("/api/ratings")
+async def api_submit_rating(body: AppRatingReq) -> dict[str, Any]:
+    return db.upsert_app_rating(
+        rater_id=body.raterId,
+        stars=body.stars,
+        name=body.name,
+        comment=body.comment,
+    )
+
+
 _ALLOWED_ART_HOSTS = (
     "i.ytimg.com",
     "lh3.googleusercontent.com",

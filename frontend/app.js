@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ag";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ah";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205ag";
+} from "/static/reactbits.js?v=20261205ah";
 
 const { useState, useEffect, useRef, useCallback } = React;
 const html = htm.bind(React.createElement);
@@ -247,6 +247,7 @@ function App() {
   const [adsConfig, setAdsConfig] = useState(null);
   const [updateInfo, setUpdateInfo] = useState(null);
   const [userRating, setUserRating] = useState(() => Number(localStorage.getItem("simppod_user_rating") || "0"));
+  const [ratingSummary, setRatingSummary] = useState({ totalRatings: 0, averageRating: 0 });
   const [activeScene, setActiveScene] = useState("studio-reset");
   const [activeEqPreset, setActiveEqPreset] = useState(() => dspRef.current?.activePreset || "flat");
   const [replayMix, setReplayMix] = useState([]);
@@ -775,6 +776,9 @@ function App() {
     }).catch(() => {});
     fetch("/api/app/update-check").then((r) => r.ok ? r.json() : null).then((d) => {
       if (d) setUpdateInfo(d);
+    }).catch(() => {});
+    fetch("/api/ratings/summary").then((r) => r.ok ? r.json() : null).then((d) => {
+      if (d) setRatingSummary(d);
     }).catch(() => {});
     const m = location.pathname.match(/^\/share\/([^/]+)/);
     const sid = m?.[1] || new URLSearchParams(location.search).get("share");
@@ -2217,17 +2221,35 @@ function App() {
             </div>
           `}
           <footer class="am-rating-footer">
-            <span>Enjoying SimpPod? ${userRating ? `Rated ${userRating}/5` : "Leave a quick rating"}</span>
+            <span>
+              Enjoying SimpPod? ${userRating ? `Your rating: ${userRating}/5` : "Leave a quick rating"}
+              ${ratingSummary.totalRatings > 0 ? ` · ★ ${ratingSummary.averageRating} (${ratingSummary.totalRatings.toLocaleString()} total)` : ""}
+            </span>
             <${PeekRating}
               value=${userRating}
               labels=${["Meh", "Okay", "Good", "Great", "Fire!"]}
               activeColor=${adaptivePalette[0]}
               idleColor="var(--text-tertiary)"
               size=${20}
-              onChange=${(val) => {
+              onChange=${async (val) => {
                 setUserRating(val);
                 localStorage.setItem("simppod_user_rating", String(val));
-                if (val > 0) showToast(`Thanks for rating SimpPod ${val}/5!`);
+                if (val > 0) {
+                  let raterId = localStorage.getItem("simppod_rater_id");
+                  if (!raterId) {
+                    raterId = `sp_${Math.random().toString(36).slice(2, 10)}`;
+                    localStorage.setItem("simppod_rater_id", raterId);
+                  }
+                  showToast(`Thanks for rating SimpPod ${val}/5!`);
+                  try {
+                    const r = await fetch("/api/ratings", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ raterId, stars: val, name: listenerName || "Listener" }),
+                    });
+                    if (r.ok) setRatingSummary(await r.json());
+                  } catch {}
+                }
               }}
             />
           </footer>

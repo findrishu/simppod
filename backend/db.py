@@ -139,6 +139,14 @@ def init_db() -> None:
                 PRIMARY KEY (placement, provider)
             );
 
+            CREATE TABLE IF NOT EXISTS app_ratings (
+                rater_id TEXT PRIMARY KEY,
+                stars INTEGER NOT NULL,
+                name TEXT NOT NULL DEFAULT 'Listener',
+                comment TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_play_history_video
                 ON play_history(video_id, played_at DESC);
             CREATE INDEX IF NOT EXISTS idx_shared_public
@@ -569,3 +577,42 @@ def get_ad_stats() -> list[dict[str, Any]]:
     with _db_conn() as conn:
         rows = conn.execute("SELECT placement, provider, impressions, clicks, updated_at FROM ad_metrics ORDER BY updated_at DESC").fetchall()
     return [dict(r) for r in rows]
+
+
+def upsert_app_rating(rater_id: str, stars: int, name: str = "Listener", comment: str = "") -> dict[str, Any]:
+    """Persist or update a genuine user star rating (1-5) and return summary."""
+    rid = (rater_id or secrets.token_hex(8)).strip()[:64]
+    val = max(1, min(5, int(stars)))
+    clean_name = (name or "Listener").strip()[:40] or "Listener"
+    clean_comment = (comment or "").strip()[:240]
+    now = int(time.time())
+    with _db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_ratings (rater_id, stars, name, comment, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(rater_id) DO UPDATE SET
+                stars = excluded.stars,
+                name = excluded.name,
+                comment = excluded.comment,
+                updated_at = excluded.updated_at
+            """,
+            (rid, val, clean_name, clean_comment, now),
+        )
+    return get_rating_summary()
+
+
+def get_rating_summary() -> dict[str, Any]:
+    """Return aggregate count and average of stored user star ratings."""
+    with _db_conn() as conn:
+        agg = conn.execute("SELECT COUNT(*) AS cnt, AVG(stars) AS avg_stars FROM app_ratings").fetchone()
+        recent = conn.execute(
+            "SELECT stars, name, comment, updated_at FROM app_ratings ORDER BY updated_at DESC LIMIT 8"
+        ).fetchall()
+    total = int(agg["cnt"] or 0) if agg else 0
+    avg = round(float(agg["avg_stars"] or 0.0), 2) if total else 0.0
+    return {
+        "totalRatings": total,
+        "averageRating": avg,
+        "recent": [dict(r) for r in recent],
+    }

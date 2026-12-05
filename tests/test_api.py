@@ -46,7 +46,7 @@ class SimpPodApiTests(unittest.TestCase):
         self.assertEqual(dl_site.status_code, 200)
         self.assertIn("SimpPod-Portable.exe", dl_site.text)
         self.assertIn("SimpPod-Android.apk", dl_site.text)
-        self.assertIn('src="/player"', dl_site.text)
+        self.assertIn("openLivePreview", dl_site.text)
         self.assertIn("simppod-demo.webp", dl_site.text)
 
         vg = self.client.get("/videos/theme-goldfish.mp4", headers={"Range": "bytes=0-1023"})
@@ -655,6 +655,19 @@ class SimpPodApiTests(unittest.TestCase):
             )
         self.assertEqual(len(cands), 1)
         self.assertEqual(cands[0]["source"], "preview-url")
+
+    def test_app_ratings_summary_and_submit(self) -> None:
+        empty = self.client.get("/api/ratings/summary")
+        self.assertEqual(empty.status_code, 200)
+        self.assertEqual(empty.json()["totalRatings"], 0)
+
+        r1 = self.client.post("/api/ratings", json={"raterId": "u1", "stars": 5, "name": "Rishu"})
+        r2 = self.client.post("/api/ratings", json={"raterId": "u2", "stars": 4, "name": "Friend"})
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r2.status_code, 200)
+        body = self.client.get("/api/ratings/summary").json()
+        self.assertEqual(body["totalRatings"], 2)
+        self.assertAlmostEqual(body["averageRating"], 4.5)
 
 
 if __name__ == "__main__":

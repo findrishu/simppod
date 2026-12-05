@@ -68,7 +68,20 @@
       font-size: clamp(30px, 5vw, 52px); line-height: 1.08;
       letter-spacing: -0.035em; font-weight: 800;
     }
-    .hero p { max-width: 660px; margin: 0 auto 28px; color: var(--muted); font-size: 16px; }
+    .hero p { max-width: 660px; margin: 0 auto 20px; color: var(--muted); font-size: 16px; }
+    .rating-bar {
+      display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+      flex-wrap: wrap; padding: 8px 16px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border);
+      font-size: 13px; color: var(--muted);
+    }
+    .rating-stars { display: inline-flex; gap: 4px; }
+    .rating-star-btn {
+      background: none; border: 0; color: rgba(245, 245, 247, 0.35);
+      font-size: 18px; line-height: 1; cursor: pointer; padding: 2px;
+      transition: transform 0.14s ease, color 0.14s ease;
+    }
+    .rating-star-btn.lit, .rating-star-btn:hover { color: #f5b400; transform: scale(1.12); }
 
     .dl-grid {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -98,6 +111,7 @@
       gap: 10px; flex-wrap: wrap; margin-bottom: 14px;
     }
     .preview-shell {
+      position: relative;
       border-radius: 20px; overflow: hidden; border: 1px solid var(--border);
       background: #09090d; box-shadow: 0 26px 70px rgba(0,0,0,0.6);
       margin: 0 auto; transition: max-width 0.25s ease;
@@ -107,6 +121,11 @@
       display: block; width: 100%; height: 640px; border: 0; background: #09090d;
     }
     .preview-shell.mobile iframe { height: 700px; }
+    .preview-placeholder {
+      position: relative; min-height: 360px; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center; padding: 36px 20px; gap: 14px;
+      background: radial-gradient(circle at 50% 25%, rgba(250, 36, 60, 0.14), rgba(9, 9, 13, 0.96));
+    }
 
     .shot-grid {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -152,23 +171,21 @@
     <section class="hero">
       <div class="pill" id="verPill">SimpPod · Latest Build</div>
       <h1>Free Music, Studio EQ &amp; Live Broadcast Everywhere.</h1>
-      <p>Try the live app right below — stream music, test the 10-band Studio Equalizer &amp; beat-reactive themes, explore Broadcast Live Chat, and download for Windows x64 or Android when ready.</p>
-    </section>
-
-    <section style="margin-bottom: 48px;">
-      <div class="preview-bar">
-        <div>
-          <h2 class="section-title" style="margin: 0;">Interactive Live App Preview</h2>
-          <p class="section-sub" style="margin: 4px 0 0;">Test SimpPod live in your browser before downloading.</p>
-        </div>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <button class="btn btn-sm btn-accent" id="deskBtn" onclick="setPreviewMode('desktop')">Desktop View</button>
-          <button class="btn btn-sm" id="mobBtn" onclick="setPreviewMode('mobile')">Phone View</button>
-          <a class="btn btn-sm" href="/player" target="_blank" rel="noopener">Open Fullscreen ↗</a>
-        </div>
+      <p>Download SimpPod for Windows x64 or Android APK, or click Live Preview below to test the interactive player right in your browser before downloading.</p>
+      <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-bottom: 18px;">
+        <a id="heroWinBtn" class="btn btn-accent" href="https://github.com/findrishu/simppod/releases/latest/download/SimpPod-Portable.exe">Download for Windows x64</a>
+        <a id="heroApkBtn" class="btn" href="https://github.com/findrishu/simppod/releases/latest/download/SimpPod-Android.apk">Download Android APK</a>
+        <button class="btn" onclick="openLivePreview()">▶ Live App Preview</button>
       </div>
-      <div class="preview-shell" id="previewShell">
-        <iframe src="/player" title="SimpPod Live Interactive App Preview" allow="autoplay; clipboard-write"></iframe>
+      <div class="rating-bar">
+        <div class="rating-stars" id="rateStars" aria-label="Rate SimpPod">
+          <button class="rating-star-btn" data-star="1" onclick="submitRating(1)" title="1 star">★</button>
+          <button class="rating-star-btn" data-star="2" onclick="submitRating(2)" title="2 stars">★</button>
+          <button class="rating-star-btn" data-star="3" onclick="submitRating(3)" title="3 stars">★</button>
+          <button class="rating-star-btn" data-star="4" onclick="submitRating(4)" title="4 stars">★</button>
+          <button class="rating-star-btn" data-star="5" onclick="submitRating(5)" title="5 stars">★</button>
+        </div>
+        <span id="ratingSummaryText">Rate SimpPod · Live user score</span>
       </div>
     </section>
 
@@ -198,10 +215,32 @@
         <h2>Instant Web &amp; PWA Player</h2>
         <p>Launch right in Chrome or Safari and tap <strong>Add to Home Screen</strong> to install SimpPod as a standalone app with local offline audio caching.</p>
         <div class="card-acts">
-          <a class="btn btn-accent" href="/player">Launch Player Now</a>
-          <a class="btn" href="https://github.com/findrishu/simppod#readme" target="_blank" rel="noopener">Setup Guide</a>
+          <button class="btn btn-accent" onclick="openLivePreview()">▶ Preview Live Here</button>
+          <a class="btn" href="/player">Open Fullscreen</a>
         </div>
       </article>
+    </section>
+
+    <section id="previewSection" style="margin-bottom: 48px;">
+      <div class="preview-bar">
+        <div>
+          <h2 class="section-title" style="margin: 0;">Interactive Live App Preview</h2>
+          <p class="section-sub" style="margin: 4px 0 0;">Click Preview to load the live SimpPod player inside Desktop or Phone view.</p>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button class="btn btn-sm btn-accent" id="deskBtn" onclick="setPreviewMode('desktop')">Desktop View</button>
+          <button class="btn btn-sm" id="mobBtn" onclick="setPreviewMode('mobile')">Phone View</button>
+          <button class="btn btn-sm" id="togglePreviewBtn" onclick="toggleLivePreview()">▶ Start Preview</button>
+          <a class="btn btn-sm" href="/player" target="_blank" rel="noopener">Open Fullscreen ↗</a>
+        </div>
+      </div>
+      <div class="preview-shell" id="previewShell">
+        <div class="preview-placeholder" id="previewPlaceholder">
+          <img src="/static/assets/screenshots/simppod-home.png" alt="SimpPod Preview Thumbnail" style="max-width: 520px; width: 100%; border-radius: 12px; border: 1px solid var(--border); opacity: 0.9;" />
+          <button class="btn btn-accent" onclick="openLivePreview()">▶ Load Interactive Live Preview</button>
+          <span class="meta">Loads live /player on demand so the download page stays instant</span>
+        </div>
+      </div>
     </section>
 
     <section>
@@ -250,6 +289,35 @@
   </div>
 
   <script>
+    function openLivePreview() {
+      const shell = document.getElementById("previewShell");
+      const btn = document.getElementById("togglePreviewBtn");
+      if (!document.getElementById("livePreviewFrame")) {
+        const ph = document.getElementById("previewPlaceholder");
+        if (ph) ph.style.display = "none";
+        const ifr = document.createElement("iframe");
+        ifr.id = "livePreviewFrame";
+        ifr.src = "/player";
+        ifr.title = "SimpPod Live Interactive App Preview";
+        ifr.allow = "autoplay; clipboard-write";
+        shell.appendChild(ifr);
+      }
+      if (btn) btn.textContent = "✕ Close Preview";
+      document.getElementById("previewSection")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    function toggleLivePreview() {
+      const shell = document.getElementById("previewShell");
+      const ifr = document.getElementById("livePreviewFrame");
+      const ph = document.getElementById("previewPlaceholder");
+      const btn = document.getElementById("togglePreviewBtn");
+      if (ifr) {
+        ifr.remove();
+        if (ph) ph.style.display = "flex";
+        if (btn) btn.textContent = "▶ Start Preview";
+      } else {
+        openLivePreview();
+      }
+    }
     function setPreviewMode(mode) {
       const shell = document.getElementById("previewShell");
       const desk = document.getElementById("deskBtn");
@@ -258,20 +326,61 @@
       shell.classList.toggle("mobile", isMob);
       desk.classList.toggle("btn-accent", !isMob);
       mob.classList.toggle("btn-accent", isMob);
+      if (!document.getElementById("livePreviewFrame")) openLivePreview();
     }
     function openShot(src) {
       document.getElementById("lightboxImg").src = src;
       document.getElementById("lightbox").classList.add("open");
     }
+    function paintRating(d, mine) {
+      if (!d) return;
+      const myStars = mine || Number(localStorage.getItem("simppod_user_rating") || "0");
+      const litUntil = myStars || Math.round(d.averageRating || 0);
+      document.querySelectorAll("#rateStars .rating-star-btn").forEach((b) => {
+        b.classList.toggle("lit", Number(b.dataset.star) <= litUntil);
+      });
+      const txt = document.getElementById("ratingSummaryText");
+      if (d.totalRatings > 0) {
+        txt.textContent = `★ ${d.averageRating} / 5 · ${Number(d.totalRatings).toLocaleString()} ${d.totalRatings === 1 ? "rating" : "ratings"}`;
+      } else {
+        txt.textContent = "Be the first to rate SimpPod";
+      }
+    }
+    function submitRating(stars) {
+      localStorage.setItem("simppod_user_rating", String(stars));
+      let raterId = localStorage.getItem("simppod_rater_id");
+      if (!raterId) {
+        raterId = "sp_" + Math.random().toString(36).slice(2, 10);
+        localStorage.setItem("simppod_rater_id", raterId);
+      }
+      fetch("/api/ratings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ raterId, stars, name: localStorage.getItem("simppod_name") || "Listener" }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => paintRating(d, stars))
+        .catch(() => {});
+    }
+    fetch("/api/ratings/summary")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => paintRating(d, 0))
+      .catch(() => {});
     fetch("/api/app/update-check")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!d) return;
         const pill = document.getElementById("verPill");
         pill.textContent = `SimpPod · v${d.latestVersion || d.currentVersion} · Free & Open Source`;
-        if (d.windowsUrl) document.getElementById("winExeBtn").href = d.windowsUrl;
+        if (d.windowsUrl) {
+          document.getElementById("winExeBtn").href = d.windowsUrl;
+          document.getElementById("heroWinBtn").href = d.windowsUrl;
+        }
         if (d.windowsZipUrl) document.getElementById("winZipBtn").href = d.windowsZipUrl;
-        if (d.androidUrl) document.getElementById("apkBtn").href = d.androidUrl;
+        if (d.androidUrl) {
+          document.getElementById("apkBtn").href = d.androidUrl;
+          document.getElementById("heroApkBtn").href = d.androidUrl;
+        }
       })
       .catch(() => {});
   </script>
