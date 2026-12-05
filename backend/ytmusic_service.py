@@ -429,20 +429,32 @@ async def get_album(browse_id: str) -> dict[str, Any]:
 
 
 async def get_artist(channel_id: str) -> dict[str, Any]:
-    """Fetch artist profile, top songs, albums, and singles."""
+    """Fetch artist profile, top songs, solo songs/singles, and albums."""
 
     def _fetch() -> dict[str, Any]:
         data = _ytm.get_artist(channel_id)
+        artist_name = data.get("name", "Artist")
         songs = []
+        solo_songs = []
         for raw in data.get("songs", {}).get("results", []):
             tr = normalize_track(raw)
             if tr:
+                if not tr.get("artistId"):
+                    tr["artistId"] = channel_id
+                # Distinguish solo songs (single credited artist / no comma or feat) from collaborations
+                art_str = tr.get("artist", "")
+                is_solo = ("," not in art_str) and (" feat" not in art_str.lower()) and (" ft." not in art_str.lower())
+                tr["isSolo"] = is_solo
                 songs.append(tr)
+                if is_solo:
+                    solo_songs.append(tr)
         albums = [
             {
                 "browseId": a.get("browseId", ""),
                 "title": a.get("title", ""),
                 "year": a.get("year", ""),
+                "artist": artist_name,
+                "kind": "album",
                 "thumbnail": _pick_thumbnail(a.get("thumbnails")),
             }
             for a in data.get("albums", {}).get("results", [])
@@ -452,22 +464,79 @@ async def get_artist(channel_id: str) -> dict[str, Any]:
                 "browseId": a.get("browseId", ""),
                 "title": a.get("title", ""),
                 "year": a.get("year", ""),
+                "artist": artist_name,
+                "kind": "single",
                 "thumbnail": _pick_thumbnail(a.get("thumbnails")),
             }
             for a in data.get("singles", {}).get("results", [])
         ]
         return {
             "channelId": channel_id,
-            "name": data.get("name", "Artist"),
+            "name": artist_name,
             "description": data.get("description", ""),
             "subscribers": data.get("subscribers", ""),
             "thumbnail": _pick_thumbnail(data.get("thumbnails")),
             "songs": songs,
+            "soloSongs": solo_songs or songs,
             "albums": albums,
             "singles": singles,
         }
 
     return await asyncio.to_thread(_fetch)
+
+
+async def resolve_artist(name: str = "", channel_id: str = "") -> dict[str, Any]:
+    """Resolve an artist by channelId or name and return full profile, albums, and solo/top songs."""
+    cid = (channel_id or "").strip()
+    clean_name = (name or "").split(",")[0].strip()
+
+    if cid.startswith("UC"):
+        try:
+            return await get_artist(cid)
+        except Exception:
+            pass
+
+    if clean_name:
+        def _find_cid() -> str:
+            hits = _ytm.search(clean_name, filter="artists", limit=5) or []
+            for h in hits:
+                bid = str(h.get("browseId") or "").strip()
+                if bid.startswith("UC"):
+                    return bid
+            return ""
+
+        found_cid = await asyncio.to_thread(_find_cid)
+        if found_cid:
+            try:
+                return await get_artist(found_cid)
+            except Exception:
+                pass
+
+    # Fallback: build rich artist profile directly from catalog searches
+    query_name = clean_name or cid or "Artist"
+    res = await search_ytmusic(query_name, limit=14)
+    tracks = res.get("tracks") or []
+    solo_songs = [
+        {**tr, "isSolo": True}
+        for tr in tracks
+        if query_name.lower() in (tr.get("artist") or "").lower()
+        and "," not in (tr.get("artist") or "")
+    ]
+    albums = res.get("albums") or []
+    thumb = next((a.get("thumbnail") for a in (res.get("artists") or []) if a.get("thumbnail")), "")
+    if not thumb and tracks:
+        thumb = tracks[0].get("thumbnail", "")
+    return {
+        "channelId": cid,
+        "name": query_name,
+        "description": "",
+        "subscribers": "",
+        "thumbnail": thumb,
+        "songs": tracks,
+        "soloSongs": solo_songs or tracks,
+        "albums": albums,
+        "singles": [],
+    }
 
 
 async def get_yt_playlist(playlist_id: str, limit: int = 100) -> dict[str, Any]:

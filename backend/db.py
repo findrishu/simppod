@@ -147,6 +147,46 @@ def init_db() -> None:
                 updated_at INTEGER NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS followed_artists (
+                artist_key TEXT PRIMARY KEY,
+                channel_id TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                thumbnail TEXT NOT NULL DEFAULT '',
+                subscribers TEXT NOT NULL DEFAULT '',
+                followed_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS service_connections (
+                provider TEXT PRIMARY KEY,
+                account_label TEXT NOT NULL DEFAULT '',
+                masked_hint TEXT NOT NULL DEFAULT '',
+                auth_mode TEXT NOT NULL DEFAULT 'token',
+                creds_enc TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS oauth_states (
+                state_id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                payload_enc TEXT NOT NULL,
+                expires_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS security_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                client_ip TEXT NOT NULL DEFAULT '',
+                severity TEXT NOT NULL DEFAULT 'info',
+                created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_play_history_video
                 ON play_history(video_id, played_at DESC);
             CREATE INDEX IF NOT EXISTS idx_shared_public
@@ -615,4 +655,285 @@ def get_rating_summary() -> dict[str, Any]:
         "totalRatings": total,
         "averageRating": avg,
         "recent": [dict(r) for r in recent],
+    }
+
+
+def list_followed_artists() -> list[dict[str, Any]]:
+    """Return all followed artists sorted by most recently followed."""
+    with _db_conn() as conn:
+        rows = conn.execute(
+            "SELECT artist_key, channel_id, name, thumbnail, subscribers, followed_at FROM followed_artists ORDER BY followed_at DESC"
+        ).fetchall()
+    return [
+        {
+            "artistKey": r["artist_key"],
+            "channelId": r["channel_id"],
+            "name": r["name"],
+            "thumbnail": r["thumbnail"],
+            "subscribers": r["subscribers"],
+            "followedAt": r["followed_at"],
+        }
+        for r in rows
+    ]
+
+
+def follow_artist(
+    name: str,
+    channel_id: str = "",
+    thumbnail: str = "",
+    subscribers: str = "",
+) -> dict[str, Any]:
+    """Follow an artist (persisted by lowercase name / channelId) and return updated entry."""
+    clean_name = (name or "").strip()[:120]
+    clean_cid = (channel_id or "").strip()[:80]
+    if not clean_name and not clean_cid:
+        raise ValueError("Artist name or channelId is required")
+    if not clean_name:
+        clean_name = clean_cid
+    artist_key = clean_name.lower()
+    now = int(time.time())
+    with _db_conn() as conn:
+        if clean_cid:
+            existing = conn.execute(
+                "SELECT * FROM followed_artists WHERE channel_id = ? OR artist_key = ?",
+                (clean_cid, artist_key),
+            ).fetchone()
+        else:
+            existing = conn.execute(
+                "SELECT * FROM followed_artists WHERE artist_key = ?",
+                (artist_key,),
+            ).fetchone()
+
+        if existing:
+            key = existing["artist_key"]
+            cid = clean_cid or existing["channel_id"]
+            thumb = thumbnail.strip() or existing["thumbnail"]
+            subs = subscribers.strip() or existing["subscribers"]
+            conn.execute(
+                """
+                UPDATE followed_artists
+                SET channel_id = ?, name = ?, thumbnail = ?, subscribers = ?, followed_at = ?
+                WHERE artist_key = ?
+                """,
+                (cid, clean_name, thumb, subs, now, key),
+            )
+            artist_key = key
+        else:
+            conn.execute(
+                """
+                INSERT INTO followed_artists (artist_key, channel_id, name, thumbnail, subscribers, followed_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (artist_key, clean_cid, clean_name, thumbnail.strip(), subscribers.strip(), now),
+            )
+
+    return {
+        "artistKey": artist_key,
+        "channelId": clean_cid,
+        "name": clean_name,
+        "thumbnail": thumbnail.strip(),
+        "subscribers": subscribers.strip(),
+        "followedAt": now,
+    }
+
+
+def unfollow_artist(name: str = "", channel_id: str = "") -> bool:
+    """Remove an artist from followed_artists by channelId or name."""
+    clean_name = (name or "").strip().lower()
+    clean_cid = (channel_id or "").strip()
+    if not clean_name and not clean_cid:
+        return False
+    with _db_conn() as conn:
+        if clean_cid and clean_name:
+            cur = conn.execute(
+                "DELETE FROM followed_artists WHERE channel_id = ? OR artist_key = ?",
+                (clean_cid, clean_name),
+            )
+        elif clean_cid:
+            cur = conn.execute("DELETE FROM followed_artists WHERE channel_id = ?", (clean_cid,))
+        else:
+            cur = conn.execute("DELETE FROM followed_artists WHERE artist_key = ?", (clean_name,))
+        return cur.rowcount > 0
+
+
+def save_service_connection(
+    provider: str,
+    creds_obj: dict[str, Any],
+    account_label: str = "",
+    auth_mode: str = "token",
+    hint_source: str = "",
+) -> dict[str, Any]:
+    """Encrypt third-party service credentials at rest and persist in service_connections."""
+    from . import crypto_vault
+
+    prov = provider.strip().lower()[:32]
+    enc = crypto_vault.encrypt_json(creds_obj, context=f"conn:{prov}")
+    masked = crypto_vault.mask_secret(hint_source) if hint_source else "Encrypted"
+    now = int(time.time())
+    with _db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO service_connections (provider, account_label, masked_hint, auth_mode, creds_enc, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(provider) DO UPDATE SET
+                account_label = excluded.account_label,
+                masked_hint = excluded.masked_hint,
+                auth_mode = excluded.auth_mode,
+                creds_enc = excluded.creds_enc,
+                updated_at = excluded.updated_at
+            """,
+            (prov, account_label.strip()[:80], masked[:40], auth_mode.strip()[:30], enc, now),
+        )
+    return {
+        "provider": prov,
+        "connected": True,
+        "accountLabel": account_label.strip()[:80],
+        "maskedHint": masked[:40],
+        "authMode": auth_mode.strip()[:30],
+        "updatedAt": now,
+    }
+
+
+def get_service_connection(provider: str) -> dict[str, Any] | None:
+    """Decrypt and return stored credentials for a connected provider (internal backend use only)."""
+    from . import crypto_vault
+
+    prov = provider.strip().lower()[:32]
+    with _db_conn() as conn:
+        row = conn.execute("SELECT * FROM service_connections WHERE provider = ?", (prov,)).fetchone()
+    if not row:
+        return None
+    creds = crypto_vault.decrypt_json(row["creds_enc"], context=f"conn:{prov}")
+    return {
+        "provider": row["provider"],
+        "accountLabel": row["account_label"],
+        "maskedHint": row["masked_hint"],
+        "authMode": row["auth_mode"],
+        "creds": creds,
+        "updatedAt": row["updated_at"],
+    }
+
+
+def list_service_connections() -> list[dict[str, Any]]:
+    """Return non-sensitive connection status metadata (never includes raw tokens)."""
+    with _db_conn() as conn:
+        rows = conn.execute(
+            "SELECT provider, account_label, masked_hint, auth_mode, updated_at FROM service_connections ORDER BY updated_at DESC"
+        ).fetchall()
+    return [
+        {
+            "provider": r["provider"],
+            "connected": True,
+            "accountLabel": r["account_label"],
+            "maskedHint": r["masked_hint"],
+            "authMode": r["auth_mode"],
+            "updatedAt": r["updated_at"],
+        }
+        for r in rows
+    ]
+
+
+def delete_service_connection(provider: str) -> bool:
+    prov = provider.strip().lower()[:32]
+    with _db_conn() as conn:
+        cur = conn.execute("DELETE FROM service_connections WHERE provider = ?", (prov,))
+        return cur.rowcount > 0
+
+
+def save_oauth_state(state_id: str, provider: str, payload: dict[str, Any], ttl_sec: int = 600) -> None:
+    from . import crypto_vault
+
+    now = int(time.time())
+    enc = crypto_vault.encrypt_json(payload, context=f"oauth:{provider}:{state_id}")
+    with _db_conn() as conn:
+        conn.execute("DELETE FROM oauth_states WHERE expires_at < ?", (now,))
+        conn.execute(
+            "INSERT OR REPLACE INTO oauth_states (state_id, provider, payload_enc, expires_at) VALUES (?, ?, ?, ?)",
+            (state_id, provider, enc, now + ttl_sec),
+        )
+
+
+def pop_oauth_state(state_id: str, provider: str) -> dict[str, Any] | None:
+    from . import crypto_vault
+
+    now = int(time.time())
+    with _db_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM oauth_states WHERE state_id = ? AND provider = ?",
+            (state_id, provider),
+        ).fetchone()
+        conn.execute("DELETE FROM oauth_states WHERE state_id = ?", (state_id,))
+    if not row or int(row["expires_at"]) < now:
+        return None
+    return crypto_vault.decrypt_json(row["payload_enc"], context=f"oauth:{provider}:{state_id}")
+
+
+def record_security_event(event_type: str, detail: str = "", client_ip: str = "", severity: str = "info") -> None:
+    with _db_conn() as conn:
+        conn.execute(
+            "INSERT INTO security_audit_log (event_type, detail, client_ip, severity, created_at) VALUES (?, ?, ?, ?, ?)",
+            (event_type, detail, client_ip, severity, int(time.time())),
+        )
+        conn.execute(
+            "DELETE FROM security_audit_log WHERE id NOT IN (SELECT id FROM security_audit_log ORDER BY id DESC LIMIT 200)"
+        )
+
+
+def list_security_events(limit: int = 20) -> list[dict[str, Any]]:
+    with _db_conn() as conn:
+        rows = conn.execute(
+            "SELECT event_type, detail, client_ip, severity, created_at FROM security_audit_log ORDER BY id DESC LIMIT ?",
+            (max(1, min(50, limit)),),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_app_setting(key: str) -> str | None:
+    with _db_conn() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+    return str(row["value"]) if row else None
+
+
+def set_app_setting(key: str, value: str) -> None:
+    with _db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (key, value, int(time.time())),
+        )
+
+
+def get_admin_overview_stats() -> dict[str, Any]:
+    """Return aggregate analytics & user activity rows for the owner's Admin Panel."""
+    with _db_conn() as conn:
+        plays_row = conn.execute("SELECT COUNT(*) AS total, COUNT(DISTINCT video_id) AS uniq FROM play_history").fetchone()
+        recent_plays = conn.execute(
+            "SELECT video_id, title, artist, album, played_at FROM play_history ORDER BY id DESC LIMIT 20"
+        ).fetchall()
+        shared_row = conn.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(plays), 0) AS plays, COALESCE(SUM(likes), 0) AS likes FROM shared_playlists"
+        ).fetchone()
+        synced_cnt = conn.execute("SELECT COUNT(*) FROM synced_playlists").fetchone()[0]
+        offline_cnt = conn.execute("SELECT COUNT(*) FROM offline_tracks").fetchone()[0]
+        followed_cnt = conn.execute("SELECT COUNT(*) FROM followed_artists").fetchone()[0]
+        ml_events_cnt = conn.execute("SELECT COUNT(*) FROM ml_events").fetchone()[0]
+        ratings = conn.execute(
+            "SELECT stars, name, comment, updated_at FROM app_ratings ORDER BY updated_at DESC LIMIT 20"
+        ).fetchall()
+
+    return {
+        "totalPlays": int(plays_row["total"] or 0) if plays_row else 0,
+        "uniqueTracksPlayed": int(plays_row["uniq"] or 0) if plays_row else 0,
+        "recentPlays": [dict(r) for r in recent_plays],
+        "sharedPlaylistsCount": int(shared_row["cnt"] or 0) if shared_row else 0,
+        "sharedPlaylistPlays": int(shared_row["plays"] or 0) if shared_row else 0,
+        "sharedPlaylistLikes": int(shared_row["likes"] or 0) if shared_row else 0,
+        "syncedPlaylistsCount": int(synced_cnt or 0),
+        "offlineTracksCount": int(offline_cnt or 0),
+        "followedArtistsCount": int(followed_cnt or 0),
+        "mlEventsCount": int(ml_events_cnt or 0),
+        "recentRatings": [dict(r) for r in ratings],
     }

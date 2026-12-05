@@ -102,7 +102,8 @@ def background_train_epoch() -> dict[str, Any]:
         labels.append(1)
 
     # Ensure both classes exist for initial partial_fit
-    for fa in st["favArtists"][:5]:
+    merged_favs = _merged_fav_artists(st)
+    for fa in merged_favs[:8]:
         texts.append(f"artist:{fa} mood:{cur_mood}")
         labels.append(1)
     for fg in st["favGenres"][:5]:
@@ -252,6 +253,26 @@ def _load_or_init_state() -> dict[str, Any]:
         }
 
 
+def _merged_fav_artists(st: dict[str, Any]) -> list[str]:
+    """Combine explicit ML favorite artists with persisted followed_artists from SQLite."""
+    seen: set[str] = set()
+    merged: list[str] = []
+    for raw in st.get("favArtists") or []:
+        clean = str(raw or "").strip()
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            merged.append(clean)
+    try:
+        for row in db.list_followed_artists():
+            clean = str(row.get("name") or "").strip()
+            if clean and clean.lower() not in seen:
+                seen.add(clean.lower())
+                merged.append(clean)
+    except Exception:
+        pass
+    return merged[:30]
+
+
 def _save_state(st: dict[str, Any]) -> None:
     with db._db_conn() as conn:
         conn.execute(
@@ -297,6 +318,34 @@ def update_preferences(
 
     st["steps"] += 1
     _save_state(st)
+    return get_profile()
+
+
+def sync_followed_artist(name: str, follow: bool = True) -> dict[str, Any]:
+    """Reinforce or remove a followed artist inside ML preferences and online weights."""
+    clean = (name or "").strip()
+    if not clean:
+        return get_profile()
+    st = _load_or_init_state()
+    low = clean.lower()
+    existing = [a for a in st["favArtists"] if a.strip().lower() != low]
+    if follow:
+        st["favArtists"] = [clean, *existing][:25]
+        b = _hash_bucket(f"art:{low}", 1, 32)
+        st["weights"][b] = max(st["weights"][b], 1.15)
+        st["steps"] += 1
+        _save_state(st)
+        with db._db_conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO ml_events (video_id, title, artist, mood, event_type, reward, created_at)
+                VALUES (?, ?, ?, ?, 'follow', 1.0, ?)
+                """,
+                (f"artist:{low}", f"Followed {clean}", clean, detect_time_mood(), int(time.time())),
+            )
+    else:
+        st["favArtists"] = existing
+        _save_state(st)
     return get_profile()
 
 
@@ -357,6 +406,7 @@ def score_tracks(
 ) -> list[dict[str, Any]]:
     """Filter and rank candidate tracks using the trained taste & mood ML model."""
     st = _load_or_init_state()
+    merged_fav_artists = _merged_fav_artists(st)
     resolved_mood = detect_time_mood() if mood == "auto" else mood
     mw = st["moodWeights"].get(resolved_mood, [0.0] * _DIM)
     w = st["weights"]
@@ -372,9 +422,12 @@ def score_tracks(
             if genre_filter.strip().lower().split("/")[0].strip() not in blob:
                 continue
 
-        x = _featurize(tr, resolved_mood, st["favArtists"], st["favGenres"])
+        x = _featurize(tr, resolved_mood, merged_fav_artists, st["favGenres"])
         raw = _dot(w, x) + 0.5 * _dot(mw, x)
         prob = _sigmoid(raw) * 100
+        art_low = (tr.get("artist") or "").lower()
+        if any(fa.lower() in art_low for fa in merged_fav_artists if fa):
+            prob = min(99.5, prob + 14.0)
         if _SK_FITTED:
             try:
                 sk_prob = float(_SK_CLF.predict_proba(_SK_VEC.transform([_track_to_text(tr, resolved_mood)]))[0][1]) * 100
@@ -430,7 +483,7 @@ def get_profile() -> dict[str, Any]:
         "confidence": confidence,
         "detectedMood": detect_time_mood(),
         "activeMood": st["activeMood"],
-        "favArtists": st["favArtists"],
+        "favArtists": _merged_fav_artists(st),
         "favGenres": st["favGenres"],
         "topGenres": genre_scores[:5],
         "learnedArtists": learned_artists,

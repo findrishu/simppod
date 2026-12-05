@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from email.parser import BytesParser
+from email.policy import default as email_default_policy
 import html
 import os
 from pathlib import Path
@@ -20,12 +22,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import (
+    account_import,
+    backup_importer,
     broadcast_service,
+    crypto_vault,
     db,
     download_service,
     extras_service,
     ml_recommender,
     playlist_sync,
+    security,
     sonora_service,
     ytmusic_service,
 )
@@ -71,10 +77,44 @@ app = FastAPI(title="SimpPod", description="SimpPod Music Streaming & Studio Aud
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|.*\.vercel\.app)(:\d+)?$",
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Backup-Filename", "X-Backup-Passphrase", "X-Admin-Token"],
 )
+
+
+@app.middleware("http")
+async def _owasp_security_middleware(request: Request, call_next):
+    path = request.url.path or ""
+    client_ip = request.client.host if request.client else "unknown"
+
+    # A01: Cross-origin CSRF protection for state-changing API routes
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and path.startswith("/api/"):
+        origin = request.headers.get("origin")
+        req_host = request.headers.get("host")
+        if origin and not security.is_allowed_mutating_origin(origin, req_host):
+            security.audit("csrf_blocked", f"{request.method} {path} from {origin}", client_ip, "warn")
+            return JSONResponse({"detail": "Cross-origin state mutation blocked"}, status_code=403)
+
+    # A04: Sliding-window rate limit for auth, backup upload, and heavy catalog routes
+    if path.startswith("/api/auth/") or path == "/api/playlists/import-backup":
+        if not security.check_rate_limit("sensitive", client_ip, limit=30, window_sec=60):
+            security.audit("rate_limit", f"{path}", client_ip, "warn")
+            return JSONResponse({"detail": "Too many requests; retry shortly"}, status_code=429)
+
+    response = await call_next(request)
+
+    # A05: Security Headers
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
+    if path in ("/player", "/", "/download") or path.startswith(("/share/", "/listen/")):
+        response.headers.setdefault("Content-Security-Policy", security.build_csp_header())
+    if path.startswith(("/api/auth/", "/api/security/", "/api/vault/", "/api/admin/")):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    return response
 
 
 class RadioRequest(BaseModel):
@@ -213,26 +253,64 @@ def _safe_http_url(raw: str) -> str:
     return s if (s.startswith("https://") or s.startswith("http://")) else ""
 
 
+def _load_admin_ads_overrides() -> dict[str, Any]:
+    raw_enc = db.get_app_setting("admin_ads_config_enc")
+    if raw_enc:
+        try:
+            data = crypto_vault.decrypt_json(raw_enc, context="admin-ads-config")
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def _load_site_config() -> dict[str, Any]:
+    raw = db.get_app_setting("admin_site_config")
+    base = {
+        "announcementEnabled": False,
+        "announcementText": "",
+        "allowOpenSharing": True,
+        "allowBroadcastCreation": True,
+        "githubRepo": GITHUB_REPO,
+    }
+    if raw:
+        try:
+            import json as _j
+            parsed = _j.loads(raw)
+            if isinstance(parsed, dict):
+                base.update(parsed)
+        except Exception:
+            pass
+    return base
+
+
+@app.get("/api/app/site-config")
+async def api_public_site_config() -> dict[str, Any]:
+    return _load_site_config()
+
+
 @app.get("/api/ads/config")
 async def api_ads_config() -> dict[str, Any]:
     """Return monetization config for Broadcast & Live Chat ad placements."""
-    ad_client = os.environ.get("SIMPPOD_AD_CLIENT", "").strip()
-    slot_lobby = os.environ.get("SIMPPOD_AD_SLOT_BROADCAST", "").strip()
-    slot_chat = os.environ.get("SIMPPOD_AD_SLOT_CHAT", "").strip() or slot_lobby
-    admob_app_id = os.environ.get("SIMPPOD_ADMOB_APP_ID", "").strip()
-    admob_banner_id = os.environ.get("SIMPPOD_ADMOB_BANNER_ID", "").strip()
-    sponsor_title = os.environ.get("SIMPPOD_SPONSOR_TITLE", "").strip()
-    sponsor_text = os.environ.get("SIMPPOD_SPONSOR_TEXT", "").strip()
-    sponsor_cta = os.environ.get("SIMPPOD_SPONSOR_CTA", "Visit Sponsor").strip()
-    sponsor_url = _safe_http_url(os.environ.get("SIMPPOD_SPONSOR_URL", ""))
-    sponsor_image = _safe_http_url(os.environ.get("SIMPPOD_SPONSOR_IMAGE", ""))
+    ov = _load_admin_ads_overrides()
+    ad_client = str(ov.get("adClient") if "adClient" in ov else os.environ.get("SIMPPOD_AD_CLIENT", "")).strip()
+    slot_lobby = str(ov.get("slotLobby") if "slotLobby" in ov else os.environ.get("SIMPPOD_AD_SLOT_BROADCAST", "")).strip()
+    slot_chat = str(ov.get("slotChat") if "slotChat" in ov else os.environ.get("SIMPPOD_AD_SLOT_CHAT", "")).strip() or slot_lobby
+    admob_app_id = str(ov.get("admobAppId") if "admobAppId" in ov else os.environ.get("SIMPPOD_ADMOB_APP_ID", "")).strip()
+    admob_banner_id = str(ov.get("admobBannerId") if "admobBannerId" in ov else os.environ.get("SIMPPOD_ADMOB_BANNER_ID", "")).strip()
+    sponsor_title = str(ov.get("sponsorTitle") if "sponsorTitle" in ov else os.environ.get("SIMPPOD_SPONSOR_TITLE", "")).strip()
+    sponsor_text = str(ov.get("sponsorText") if "sponsorText" in ov else os.environ.get("SIMPPOD_SPONSOR_TEXT", "")).strip()
+    sponsor_cta = str(ov.get("sponsorCta") if "sponsorCta" in ov else os.environ.get("SIMPPOD_SPONSOR_CTA", "Visit Sponsor")).strip() or "Visit Sponsor"
+    sponsor_url = _safe_http_url(str(ov.get("sponsorUrl") if "sponsorUrl" in ov else os.environ.get("SIMPPOD_SPONSOR_URL", "")))
+    sponsor_image = _safe_http_url(str(ov.get("sponsorImage") if "sponsorImage" in ov else os.environ.get("SIMPPOD_SPONSOR_IMAGE", "")))
     explicit = os.environ.get("SIMPPOD_ADS_ENABLED", "").strip().lower()
 
     has_network = bool(ad_client and (slot_lobby or slot_chat))
     has_sponsor = bool(sponsor_title and sponsor_url)
     has_admob = bool(admob_banner_id)
     configured = has_network or has_sponsor or has_admob
-    enabled = explicit not in ("0", "false", "no", "off")
+    enabled = bool(ov["enabled"]) if "enabled" in ov else (explicit not in ("0", "false", "no", "off"))
     provider = (
         os.environ.get("SIMPPOD_AD_PROVIDER", "").strip().lower()
         or ("adsense" if has_network else "sponsor" if has_sponsor else "admob" if has_admob else "ready")
@@ -304,19 +382,21 @@ _ALLOWED_ART_HOSTS = (
 
 
 @app.get("/api/artwork-proxy")
-async def api_artwork_proxy(url: str = Query(...)) -> Response:
+async def api_artwork_proxy(request: Request, url: str = Query(...)) -> Response:
     """Proxy allowlisted album art with CORS headers for Adaptive ambient color sampling."""
-    from urllib.parse import urlparse
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or not any(parsed.netloc.endswith(h) for h in _ALLOWED_ART_HOSTS):
-        raise HTTPException(status_code=400, detail="Unsupported artwork host")
+    try:
+        safe_url = security.validate_public_https_url(url, allowed_hosts=_ALLOWED_ART_HOSTS, allow_http=False)
+    except ValueError as exc:
+        client_ip = request.client.host if request.client else "unknown"
+        security.audit("ssrf_blocked_art", str(exc), client_ip, "warn")
+        raise HTTPException(status_code=400, detail="Unsupported artwork host") from exc
     async with httpx.AsyncClient(timeout=httpx.Timeout(6.0)) as client:
-        r = await client.get(url)
+        r = await client.get(safe_url)
         if r.status_code != 200:
             raise HTTPException(status_code=404, detail="Artwork unavailable")
         return Response(
             content=r.content,
-            media_type=r.headers.get("content-type", "image/jpeg"),
+            media_type=security.sanitize_header_value(r.headers.get("content-type", "image/jpeg"), 64) or "image/jpeg",
             headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=86400"},
         )
 
@@ -349,12 +429,77 @@ async def api_album(browse_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"Album not found: {exc}") from exc
 
 
-@app.get("/api/artist/{channel_id}")
-async def api_artist(channel_id: str) -> dict[str, Any]:
+class FollowArtistRequest(BaseModel):
+    channelId: str = ""
+    name: str
+    thumbnail: str = ""
+    subscribers: str = ""
+
+
+def _attach_followed_flag(artist_data: dict[str, Any]) -> dict[str, Any]:
+    followed = db.list_followed_artists()
+    cid = (artist_data.get("channelId") or "").strip()
+    name_low = (artist_data.get("name") or "").strip().lower()
+    is_followed = any(
+        (cid and f.get("channelId") == cid) or (name_low and f.get("name", "").lower() == name_low)
+        for f in followed
+    )
+    return {**artist_data, "followed": is_followed}
+
+
+@app.get("/api/artist-resolve")
+async def api_artist_resolve(name: str = Query(""), channelId: str = Query("")) -> dict[str, Any]:
+    if not name.strip() and not channelId.strip():
+        raise HTTPException(status_code=400, detail="Artist name or channelId is required")
     try:
-        return await ytmusic_service.get_artist(channel_id)
+        data = await ytmusic_service.resolve_artist(name=name, channel_id=channelId)
+        return _attach_followed_flag(data)
     except Exception as exc:
         raise HTTPException(status_code=404, detail=f"Artist not found: {exc}") from exc
+
+
+@app.get("/api/artist/{channel_id}")
+async def api_artist(channel_id: str, name: str = Query("")) -> dict[str, Any]:
+    try:
+        data = await ytmusic_service.resolve_artist(name=name, channel_id=channel_id)
+        return _attach_followed_flag(data)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=f"Artist not found: {exc}") from exc
+
+
+@app.get("/api/artists/followed")
+async def api_list_followed_artists() -> dict[str, Any]:
+    return {
+        "artists": db.list_followed_artists(),
+        "favArtists": ml_recommender.get_profile().get("favArtists", []),
+    }
+
+
+@app.post("/api/artists/follow")
+async def api_follow_artist(body: FollowArtistRequest) -> dict[str, Any]:
+    saved = db.follow_artist(
+        name=body.name,
+        channel_id=body.channelId,
+        thumbnail=body.thumbnail,
+        subscribers=body.subscribers,
+    )
+    profile = ml_recommender.sync_followed_artist(saved["name"], follow=True)
+    return {
+        "artist": saved,
+        "followedArtists": db.list_followed_artists(),
+        "profile": profile,
+    }
+
+
+@app.post("/api/artists/unfollow")
+async def api_unfollow_artist(body: FollowArtistRequest) -> dict[str, Any]:
+    ok = db.unfollow_artist(name=body.name, channel_id=body.channelId)
+    profile = ml_recommender.sync_followed_artist(body.name, follow=False)
+    return {
+        "ok": ok,
+        "followedArtists": db.list_followed_artists(),
+        "profile": profile,
+    }
 
 
 @app.get("/api/yt-playlist/{playlist_id}")
@@ -502,8 +647,14 @@ async def api_sonora_resolve_track(title: str = Query(...), artist: str = Query(
 
 
 @app.post("/api/sonora/subsonic")
-async def api_sonora_subsonic(body: SubsonicQuery) -> dict[str, Any]:
+async def api_sonora_subsonic(body: SubsonicQuery, request: Request) -> dict[str, Any]:
     try:
+        from urllib.parse import urlparse
+        p = urlparse(body.serverUrl.strip())
+        host = (p.hostname or "").lower()
+        if p.scheme not in ("http", "https") or host in ("169.254.169.254", "metadata.google.internal"):
+            security.audit("ssrf_blocked_subsonic", host, request.client.host if request.client else "", "warn")
+            raise ValueError("Invalid or disallowed Subsonic server URL")
         tracks = await sonora_service.fetch_subsonic_tracks(body.serverUrl, body.username, body.password, body.query)
         return {"tracks": tracks}
     except Exception as exc:
@@ -616,13 +767,19 @@ async def api_stream(
 
     # Automatic fallback when YouTube rejects cloud/serverless IP or no videoId was given
     if upstream is None:
+        safe_preview = ""
+        if previewUrl.strip():
+            try:
+                safe_preview = security.validate_public_https_url(previewUrl.strip(), allow_http=False)
+            except Exception:
+                safe_preview = ""
         meta_title, meta_artist = title.strip(), artist.strip()
         if not meta_title and video_id not in ("fallback", "direct"):
             meta_title, meta_artist = await sonora_service.fetch_youtube_oembed_meta(video_id)
         candidates = await sonora_service.resolve_fallback_candidates(
             title=meta_title,
             artist=meta_artist,
-            preview_url=previewUrl,
+            preview_url=safe_preview,
         )
         if previewUrl and sonora_service.is_allowed_fallback_audio(previewUrl):
             if not any(c.get("url") == previewUrl.strip() for c in candidates):
@@ -730,26 +887,36 @@ async def api_ml_smart_mix(
     mood: str = Query("auto"),
     artist: str = Query(""),
     genre: str = Query(""),
+    mode: str = Query("auto"),
 ) -> dict[str, Any]:
     """Generate a personalized mix from YouTube Music + rank it with the self-trained ML model."""
     profile = ml_recommender.get_profile()
     resolved_mood = profile["detectedMood"] if mood == "auto" else mood
+    fav_artists = [a.strip() for a in (profile.get("favArtists") or []) if a.strip()]
     queries: list[str] = []
+    artists_used: list[str] = []
     if artist.strip():
-        queries.append(f"{artist.strip()} {resolved_mood if mood != 'auto' else ''} songs".strip())
+        clean_art = artist.strip()
+        artists_used.append(clean_art)
+        queries.append(f"{clean_art} {resolved_mood if mood != 'auto' else ''} songs".strip())
+        queries.append(f"{clean_art} solo hits")
+    elif mode == "artists" and fav_artists:
+        artists_used = fav_artists[:4]
+        for fa in artists_used:
+            queries.append(f"{fa} top songs")
     if genre.strip():
         queries.append(f"{genre.strip()} {resolved_mood} music".strip())
     if not queries:
-        for fa in (profile.get("favArtists") or [])[:2]:
+        for fa in fav_artists[:3]:
+            artists_used.append(fa)
             queries.append(f"{fa} top songs")
         for fg in (profile.get("favGenres") or [])[:2]:
             queries.append(f"{fg} {resolved_mood} mix")
     if not queries:
         queries.append(f"{resolved_mood} music hits")
 
-    import asyncio
     results = await asyncio.gather(
-        *[ytmusic_service.search_ytmusic(q, limit=14) for q in queries[:3]],
+        *[ytmusic_service.search_ytmusic(q, limit=14) for q in queries[:4]],
         return_exceptions=True,
     )
     seen: set[str] = set()
@@ -769,7 +936,6 @@ async def api_ml_smart_mix(
                     seen_albums.add(bid)
                     albums.append(al)
 
-    # Rank strictly when user didn't pass an explicit filter, or keep all query matches when filtered
     ranked = ml_recommender.score_tracks(
         candidates,
         mood=mood,
@@ -778,7 +944,32 @@ async def api_ml_smart_mix(
     )
     if not ranked and candidates:
         ranked = candidates
-    return {"tracks": ranked[:25], "albums": albums[:12], "profile": profile, "mood": resolved_mood}
+
+    # When generating a multi-artist mix, interleave artists so one artist doesn't dominate back-to-back
+    if mode == "artists" and not artist.strip() and len(artists_used) > 1 and ranked:
+        buckets: dict[str, list[dict[str, Any]]] = {fa.lower(): [] for fa in artists_used}
+        rest: list[dict[str, Any]] = []
+        for tr in ranked:
+            art_low = (tr.get("artist") or "").lower()
+            matched_key = next((k for k in buckets if k in art_low), None)
+            if matched_key:
+                buckets[matched_key].append(tr)
+            else:
+                rest.append(tr)
+        interleaved: list[dict[str, Any]] = []
+        while any(buckets.values()):
+            for k in list(buckets.keys()):
+                if buckets[k]:
+                    interleaved.append(buckets[k].pop(0))
+        ranked = interleaved + rest
+
+    return {
+        "tracks": ranked[:30],
+        "albums": albums[:12],
+        "profile": profile,
+        "mood": resolved_mood,
+        "artistsUsed": artists_used,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -816,6 +1007,675 @@ async def api_refresh_synced(sync_id: str) -> dict[str, Any]:
 @app.delete("/api/playlists/synced/{sync_id}")
 async def api_delete_synced(sync_id: str) -> dict[str, bool]:
     return {"ok": db.delete_synced_playlist(sync_id)}
+
+
+def _parse_bool_flag(val: Any, default: bool = True) -> bool:
+    if val is None:
+        return default
+    return str(val).strip().lower() not in ("0", "false", "no", "off")
+
+
+def _extract_upload_payload(content_type: str, body_bytes: bytes, query_params: Any, hdr_filename: str, hdr_pass: str) -> tuple[bytes, str, bool, bool, bool, bool, str]:
+    filename = hdr_filename or query_params.get("filename", "")
+    include_local = _parse_bool_flag(query_params.get("includeLocal"), True)
+    include_liked = _parse_bool_flag(query_params.get("includeLiked"), True)
+    include_library = _parse_bool_flag(query_params.get("includeLibrary"), True)
+    include_artists = _parse_bool_flag(query_params.get("includeArtists"), True)
+    passphrase = hdr_pass or query_params.get("passphrase", "")
+    file_bytes = body_bytes
+
+    if "multipart/form-data" in (content_type or "").lower():
+        raw_msg = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1") + body_bytes
+        msg = BytesParser(policy=email_default_policy).parsebytes(raw_msg)
+        if msg.is_multipart():
+            for part in msg.iter_parts():
+                name = part.get_param("name", header="content-disposition")
+                payload = part.get_payload(decode=True) or b""
+                if name == "file":
+                    file_bytes = payload
+                    filename = part.get_filename() or filename
+                elif name == "includeLocal":
+                    include_local = _parse_bool_flag(payload.decode("utf-8", "ignore"), True)
+                elif name == "includeLiked":
+                    include_liked = _parse_bool_flag(payload.decode("utf-8", "ignore"), True)
+                elif name == "includeLibrary":
+                    include_library = _parse_bool_flag(payload.decode("utf-8", "ignore"), True)
+                elif name == "includeArtists":
+                    include_artists = _parse_bool_flag(payload.decode("utf-8", "ignore"), True)
+                elif name == "passphrase":
+                    passphrase = payload.decode("utf-8", "ignore")
+    filename = Path(filename).name if filename else ""
+    return file_bytes, filename, include_local, include_liked, include_library, include_artists, passphrase
+
+
+@app.post("/api/playlists/import-backup")
+async def api_import_backup(request: Request) -> dict[str, Any]:
+    """Parse playlists, liked songs, and followed artists from a backup archive, DB, or encrypted bundle."""
+    raw_body = await request.body()
+    if len(raw_body) > backup_importer.MAX_BACKUP_BYTES:
+        raise HTTPException(status_code=413, detail="Backup file exceeds 50 MB limit")
+
+    raw, filename, include_local, include_liked, include_library, include_artists, passphrase = _extract_upload_payload(
+        request.headers.get("content-type", ""),
+        raw_body,
+        request.query_params,
+        request.headers.get("x-backup-filename", ""),
+        request.headers.get("x-backup-passphrase", ""),
+    )
+    client_ip = request.client.host if request.client else "unknown"
+    try:
+        parsed = backup_importer.parse_music_backup(
+            raw_bytes=raw,
+            filename=filename,
+            include_local_playlists=include_local,
+            include_liked=include_liked,
+            include_library_playlists=include_library,
+            include_followed_artists=include_artists,
+            passphrase=passphrase,
+        )
+    except Exception as exc:
+        security.audit("backup_import_failed", str(exc), client_ip, "warn")
+        raise HTTPException(status_code=400, detail=f"Could not read backup file: {exc}") from exc
+
+    if include_artists and parsed.get("followedArtists"):
+        for art in parsed["followedArtists"][:20]:
+            try:
+                saved = db.follow_artist(
+                    name=art.get("name", ""),
+                    channel_id=art.get("channelId", ""),
+                    thumbnail=art.get("thumbnail", ""),
+                )
+                ml_recommender.sync_followed_artist(saved["name"], follow=True)
+            except Exception:
+                pass
+
+    security.audit("backup_imported", f"playlists={parsed['stats']['playlistCount']}", client_ip, "info")
+    return {
+        **parsed,
+        "followedArtists": db.list_followed_artists(),
+        "profile": ml_recommender.get_profile(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Encrypted Vault Export, Connected Service Logins (YT / Spotify / Apple) & OWASP Status
+# ---------------------------------------------------------------------------
+
+
+class EncryptedExportRequest(BaseModel):
+    playlists: list[dict[str, Any]] = Field(default_factory=list)
+    passphrase: str = ""
+
+
+class ConnectYtmRequest(BaseModel):
+    cookieOrHeaders: str = Field(..., min_length=6, max_length=16384)
+    accountLabel: str = "YouTube Music"
+
+
+class ConnectSpotifyRequest(BaseModel):
+    tokenOrCookie: str = Field(..., min_length=6, max_length=8192)
+    accountLabel: str = ""
+
+
+class SpotifyPkceStartRequest(BaseModel):
+    clientId: str = Field(..., min_length=6, max_length=120)
+    redirectUri: str = ""
+
+
+class ConnectAppleRequest(BaseModel):
+    mediaUserToken: str = Field(..., min_length=6, max_length=8192)
+    developerToken: str = ""
+    accountLabel: str = "Apple Music"
+
+
+class AccountImportRequest(BaseModel):
+    playlistIdOrUrl: str = Field(..., min_length=2, max_length=1024)
+
+
+@app.get("/api/security/status")
+async def api_security_status() -> dict[str, Any]:
+    conns = db.list_service_connections()
+    events = db.list_security_events(limit=12)
+    return security.owasp_checklist_summary(crypto_vault.vault_algorithm(), len(conns), events)
+
+
+@app.post("/api/vault/export-encrypted")
+async def api_export_encrypted_vault(body: EncryptedExportRequest, request: Request) -> dict[str, Any]:
+    payload = {
+        "playlists": body.playlists,
+        "artists": db.list_followed_artists(),
+        "favGenres": ml_recommender.get_profile().get("favGenres", []),
+    }
+    envelope = crypto_vault.encrypt_json(payload, context="simppod-export", passphrase=body.passphrase.strip())
+    security.audit("vault_exported", f"playlists={len(body.playlists)}", request.client.host if request.client else "", "info")
+    return {
+        "cipher": crypto_vault.vault_algorithm(),
+        "passphraseProtected": bool(body.passphrase.strip()),
+        "bundle": envelope,
+        "filename": "simppod-library-encrypted.enc",
+    }
+
+
+@app.get("/api/auth/connections")
+async def api_auth_connections() -> dict[str, Any]:
+    return {
+        "cipher": crypto_vault.vault_algorithm(),
+        "connections": db.list_service_connections(),
+    }
+
+
+@app.post("/api/auth/connect/ytmusic")
+async def api_connect_ytmusic(body: ConnectYtmRequest, request: Request) -> dict[str, Any]:
+    ip = request.client.host if request.client else ""
+    try:
+        conn = await account_import.connect_ytmusic(body.cookieOrHeaders, body.accountLabel)
+        security.audit("auth_connect", "ytmusic", ip, "info")
+        return {"connection": conn, "connections": db.list_service_connections()}
+    except Exception as exc:
+        security.audit("auth_connect_failed", f"ytmusic: {exc}", ip, "warn")
+        raise HTTPException(status_code=400, detail=f"YouTube Music login failed: {exc}") from exc
+
+
+@app.post("/api/auth/connect/spotify")
+async def api_connect_spotify(body: ConnectSpotifyRequest, request: Request) -> dict[str, Any]:
+    ip = request.client.host if request.client else ""
+    try:
+        conn = await account_import.connect_spotify(body.tokenOrCookie, body.accountLabel)
+        security.audit("auth_connect", "spotify", ip, "info")
+        return {"connection": conn, "connections": db.list_service_connections()}
+    except Exception as exc:
+        security.audit("auth_connect_failed", f"spotify: {exc}", ip, "warn")
+        raise HTTPException(status_code=400, detail=f"Spotify login failed: {exc}") from exc
+
+
+@app.post("/api/auth/spotify/pkce-start")
+async def api_spotify_pkce_start(body: SpotifyPkceStartRequest, request: Request) -> dict[str, str]:
+    base = str(request.base_url).rstrip("/")
+    redirect_uri = body.redirectUri.strip() or f"{base}/api/auth/spotify/callback"
+    return account_import.build_spotify_pkce_url(body.clientId, redirect_uri)
+
+
+@app.get("/api/auth/spotify/callback", response_class=HTMLResponse)
+async def api_spotify_pkce_callback(
+    request: Request,
+    code: str = Query(""),
+    state: str = Query(""),
+    error: str = Query(""),
+) -> HTMLResponse:
+    ip = request.client.host if request.client else ""
+    if error or not code or not state:
+        security.audit("oauth_failed", f"spotify: {error or 'missing params'}", ip, "warn")
+        return HTMLResponse("<html><body style='background:#09090d;color:#fff;font-family:sans-serif;padding:24px'><h3>Spotify Login Cancelled</h3><script>window.opener&&window.opener.postMessage({type:'simppod_oauth',provider:'spotify',ok:false},window.location.origin);setTimeout(()=>window.close(),1200);</script></body></html>")
+    try:
+        await account_import.complete_spotify_pkce(code, state)
+        security.audit("auth_connect", "spotify_pkce", ip, "info")
+        return HTMLResponse("<html><body style='background:#09090d;color:#fff;font-family:sans-serif;padding:24px'><h3>Spotify Connected (Encrypted)</h3><p>Returning to SimpPod…</p><script>window.opener&&window.opener.postMessage({type:'simppod_oauth',provider:'spotify',ok:true},window.location.origin);setTimeout(()=>window.close(),800);</script></body></html>")
+    except Exception as exc:
+        security.audit("oauth_failed", f"spotify_exchange: {exc}", ip, "warn")
+        msg = html.escape(str(exc))
+        return HTMLResponse(f"<html><body style='background:#09090d;color:#fff;font-family:sans-serif;padding:24px'><h3>Login Error</h3><p>{msg}</p></body></html>", status_code=400)
+
+
+@app.post("/api/auth/connect/apple")
+async def api_connect_apple(body: ConnectAppleRequest, request: Request) -> dict[str, Any]:
+    ip = request.client.host if request.client else ""
+    try:
+        conn = await account_import.connect_apple_music(body.mediaUserToken, body.developerToken, body.accountLabel)
+        security.audit("auth_connect", "apple", ip, "info")
+        return {"connection": conn, "connections": db.list_service_connections()}
+    except Exception as exc:
+        security.audit("auth_connect_failed", f"apple: {exc}", ip, "warn")
+        raise HTTPException(status_code=400, detail=f"Apple Music login failed: {exc}") from exc
+
+
+@app.delete("/api/auth/disconnect/{provider}")
+async def api_disconnect_provider(provider: str, request: Request) -> dict[str, Any]:
+    ok = db.delete_service_connection(provider)
+    security.audit("auth_disconnect", provider, request.client.host if request.client else "", "info")
+    return {"ok": ok, "connections": db.list_service_connections()}
+
+
+@app.get("/api/auth/{provider}/playlists")
+async def api_provider_playlists(provider: str) -> dict[str, Any]:
+    p = provider.strip().lower()
+    try:
+        if p == "ytmusic":
+            return {"playlists": await account_import.fetch_ytmusic_playlists()}
+        if p == "spotify":
+            return {"playlists": await account_import.fetch_spotify_playlists()}
+        if p == "apple":
+            return {"playlists": await account_import.fetch_apple_playlists()}
+        raise HTTPException(status_code=404, detail="Unsupported provider")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Owner Admin Panel API (Encrypted Username + PBKDF2 Password + AEAD Session)
+# ---------------------------------------------------------------------------
+
+
+class AdminAuthRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=64)
+    passcode: str = Field(..., min_length=4, max_length=128)
+
+
+def _hash_admin_passcode(passcode: str, salt_hex: str = "") -> str:
+    import hashlib
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", passcode.encode("utf-8"), salt, 310_000)
+    return f"pbkdf2_sha256$310000${salt.hex()}${dk.hex()}"
+
+
+def _verify_admin_passcode(passcode: str, stored_hash: str) -> bool:
+    import hashlib
+    import hmac
+    parts = (stored_hash or "").split("$")
+    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
+        return False
+    rounds = int(parts[1])
+    salt = bytes.fromhex(parts[2])
+    expected = bytes.fromhex(parts[3])
+    cand = hashlib.pbkdf2_hmac("sha256", passcode.encode("utf-8"), salt, rounds)
+    return hmac.compare_digest(cand, expected)
+
+
+def _require_admin_session(request: Request) -> dict[str, Any]:
+    import time as _t
+    tok = (request.headers.get("x-admin-token") or "").strip()
+    if not tok:
+        raise HTTPException(status_code=401, detail="Admin authentication required")
+    try:
+        data = crypto_vault.decrypt_json(tok, context="admin-session")
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Invalid or expired admin session") from exc
+    if data.get("role") != "admin" or int(data.get("exp") or 0) < int(_t.time()):
+        raise HTTPException(status_code=401, detail="Admin session expired")
+    return data
+
+
+def _load_encrypted_admin_creds() -> dict[str, Any] | None:
+    raw_enc = db.get_app_setting("admin_creds_enc")
+    if not raw_enc:
+        return None
+    try:
+        return crypto_vault.decrypt_json(raw_enc, context="admin-credentials")
+    except Exception:
+        return None
+
+
+@app.get("/api/admin/status")
+async def api_admin_status() -> dict[str, Any]:
+    env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
+    creds = _load_encrypted_admin_creds()
+    return {
+        "configured": bool(env_key or creds),
+        "cipher": crypto_vault.vault_algorithm(),
+    }
+
+
+@app.post("/api/admin/setup")
+async def api_admin_setup(body: AdminAuthRequest, request: Request) -> dict[str, Any]:
+    import time as _t
+    env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
+    if env_key or _load_encrypted_admin_creds():
+        raise HTTPException(status_code=409, detail="Admin credentials already configured")
+    clean_user = security.sanitize_header_value(body.username, 64)
+    enc = crypto_vault.encrypt_json(
+        {"username": clean_user, "passwordHash": _hash_admin_passcode(body.passcode)},
+        context="admin-credentials",
+    )
+    db.set_app_setting("admin_creds_enc", enc)
+    token = crypto_vault.encrypt_json(
+        {"role": "admin", "user": clean_user, "exp": int(_t.time()) + 43200},
+        context="admin-session",
+    )
+    security.audit("admin_setup", "Encrypted admin username & password initialized", request.client.host if request.client else "", "info")
+    return {"token": token, "configured": True, "username": clean_user}
+
+
+@app.post("/api/admin/login")
+async def api_admin_login(body: AdminAuthRequest, request: Request) -> dict[str, Any]:
+    import hmac
+    import time as _t
+    ip = request.client.host if request.client else ""
+    env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
+    env_user = os.environ.get("SIMPPOD_ADMIN_USER", "admin").strip()
+    creds = _load_encrypted_admin_creds()
+    ok = False
+    clean_user = security.sanitize_header_value(body.username, 64)
+
+    if env_key:
+        ok = hmac.compare_digest(clean_user, env_user) and hmac.compare_digest(body.passcode, env_key)
+    elif creds:
+        stored_user = str(creds.get("username") or "")
+        stored_hash = str(creds.get("passwordHash") or "")
+        ok = hmac.compare_digest(clean_user, stored_user) and _verify_admin_passcode(body.passcode, stored_hash)
+    else:
+        raise HTTPException(status_code=400, detail="Admin credentials not set up yet")
+
+    if not ok:
+        security.audit("admin_login_failed", "Invalid admin username or password", ip, "warn")
+        raise HTTPException(status_code=401, detail="Invalid admin username or password")
+
+    token = crypto_vault.encrypt_json(
+        {"role": "admin", "user": clean_user, "exp": int(_t.time()) + 43200},
+        context="admin-session",
+    )
+    security.audit("admin_login", f"Admin session started ({crypto_vault.mask_secret(clean_user)})", ip, "info")
+    return {"token": token, "username": clean_user}
+
+
+@app.post("/api/admin/update-credentials")
+async def api_admin_update_credentials(body: AdminAuthRequest, request: Request) -> dict[str, Any]:
+    _require_admin_session(request)
+    clean_user = security.sanitize_header_value(body.username, 64)
+    enc = crypto_vault.encrypt_json(
+        {"username": clean_user, "passwordHash": _hash_admin_passcode(body.passcode)},
+        context="admin-credentials",
+    )
+    db.set_app_setting("admin_creds_enc", enc)
+    security.audit("admin_creds_updated", "Admin username & password rotated", request.client.host if request.client else "", "info")
+    return {"ok": True, "username": clean_user}
+
+
+class AdminAdsConfigReq(BaseModel):
+    enabled: bool = True
+    adClient: str = ""
+    slotLobby: str = ""
+    slotChat: str = ""
+    admobAppId: str = ""
+    admobBannerId: str = ""
+    sponsorTitle: str = ""
+    sponsorText: str = ""
+    sponsorCta: str = "Visit Sponsor"
+    sponsorUrl: str = ""
+    sponsorImage: str = ""
+
+
+class AdminSiteConfigReq(BaseModel):
+    announcementEnabled: bool = False
+    announcementText: str = Field(default="", max_length=240)
+    allowOpenSharing: bool = True
+    allowBroadcastCreation: bool = True
+    githubRepo: str = Field(default=GITHUB_REPO, max_length=120)
+
+
+@app.post("/api/admin/ads")
+async def api_admin_save_ads(body: AdminAdsConfigReq, request: Request) -> dict[str, Any]:
+    _require_admin_session(request)
+    payload = body.model_dump()
+    if payload["sponsorUrl"].strip():
+        payload["sponsorUrl"] = security.validate_public_https_url(payload["sponsorUrl"].strip(), allow_http=True)
+    if payload["sponsorImage"].strip():
+        payload["sponsorImage"] = security.validate_public_https_url(payload["sponsorImage"].strip(), allow_http=True)
+    enc = crypto_vault.encrypt_json(payload, context="admin-ads-config")
+    db.set_app_setting("admin_ads_config_enc", enc)
+    security.audit("admin_ads_updated", f"enabled={body.enabled}", request.client.host if request.client else "", "info")
+    return {"ok": True, "adsConfig": await api_ads_config()}
+
+
+@app.post("/api/admin/site-config")
+async def api_admin_save_site_config(body: AdminSiteConfigReq, request: Request) -> dict[str, Any]:
+    import json as _j
+    _require_admin_session(request)
+    payload = body.model_dump()
+    payload["announcementText"] = security.sanitize_header_value(payload["announcementText"], 240)
+    db.set_app_setting("admin_site_config", _j.dumps(payload))
+    security.audit("admin_site_config_updated", f"announce={body.announcementEnabled}", request.client.host if request.client else "", "info")
+    return {"ok": True, "siteConfig": payload}
+
+
+@app.get("/api/admin/overview")
+async def api_admin_overview(request: Request) -> dict[str, Any]:
+    sess = _require_admin_session(request)
+    rooms = broadcast_service.list_rooms()
+    active_listeners = sum(len(r.get("listeners") or []) for r in rooms)
+    stats = db.get_admin_overview_stats()
+    return {
+        **stats,
+        "adminUser": sess.get("user", "Admin"),
+        "activeRoomsCount": len(rooms),
+        "activeListenersCount": active_listeners,
+        "liveRooms": rooms,
+        "ratingSummary": db.get_rating_summary(),
+        "adStats": db.get_ad_stats(),
+        "adsConfig": await api_ads_config(),
+        "adsRaw": _load_admin_ads_overrides(),
+        "siteConfig": _load_site_config(),
+        "mlProfile": ml_recommender.get_profile(),
+        "connectedAccounts": db.list_service_connections(),
+        "securityStatus": security.owasp_checklist_summary(
+            crypto_vault.vault_algorithm(),
+            len(db.list_service_connections()),
+            db.list_security_events(limit=20),
+        ),
+    }
+
+
+@app.post("/api/auth/{provider}/import")
+async def api_provider_import(provider: str, body: AccountImportRequest, request: Request) -> dict[str, Any]:
+    p = provider.strip().lower()
+    try:
+        if p == "ytmusic":
+            res = await account_import.import_ytmusic_playlist(body.playlistIdOrUrl)
+        elif p == "spotify":
+            res = await account_import.import_spotify_playlist(body.playlistIdOrUrl)
+        elif p == "apple":
+            res = await account_import.import_apple_playlist(body.playlistIdOrUrl)
+        else:
+            raise HTTPException(status_code=404, detail="Unsupported provider")
+        security.audit("account_playlist_import", f"{p}: {len(res.get('tracks', []))} tracks", request.client.host if request.client else "", "info")
+        return res
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Owner Admin Panel API (Encrypted Username + PBKDF2 Password + AEAD Session)
+# ---------------------------------------------------------------------------
+
+
+class AdminAuthRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=64)
+    passcode: str = Field(..., min_length=4, max_length=128)
+
+
+def _hash_admin_passcode(passcode: str, salt_hex: str = "") -> str:
+    import hashlib
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", passcode.encode("utf-8"), salt, 310_000)
+    return f"pbkdf2_sha256$310000${salt.hex()}${dk.hex()}"
+
+
+def _verify_admin_passcode(passcode: str, stored_hash: str) -> bool:
+    import hashlib
+    import hmac
+    parts = (stored_hash or "").split("$")
+    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
+        return False
+    rounds = int(parts[1])
+    salt = bytes.fromhex(parts[2])
+    expected = bytes.fromhex(parts[3])
+    cand = hashlib.pbkdf2_hmac("sha256", passcode.encode("utf-8"), salt, rounds)
+    return hmac.compare_digest(cand, expected)
+
+
+def _require_admin_session(request: Request) -> dict[str, Any]:
+    import time as _t
+    tok = (request.headers.get("x-admin-token") or "").strip()
+    if not tok:
+        raise HTTPException(status_code=401, detail="Admin authentication required")
+    try:
+        data = crypto_vault.decrypt_json(tok, context="admin-session")
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Invalid or expired admin session") from exc
+    if data.get("role") != "admin" or int(data.get("exp") or 0) < int(_t.time()):
+        raise HTTPException(status_code=401, detail="Admin session expired")
+    return data
+
+
+def _load_encrypted_admin_creds() -> dict[str, Any] | None:
+    raw_enc = db.get_app_setting("admin_creds_enc")
+    if not raw_enc:
+        return None
+    try:
+        return crypto_vault.decrypt_json(raw_enc, context="admin-credentials")
+    except Exception:
+        return None
+
+
+@app.get("/api/admin/status")
+async def api_admin_status() -> dict[str, Any]:
+    env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
+    creds = _load_encrypted_admin_creds()
+    return {
+        "configured": bool(env_key or creds),
+        "cipher": crypto_vault.vault_algorithm(),
+    }
+
+
+@app.post("/api/admin/setup")
+async def api_admin_setup(body: AdminAuthRequest, request: Request) -> dict[str, Any]:
+    import time as _t
+    env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
+    if env_key or _load_encrypted_admin_creds():
+        raise HTTPException(status_code=409, detail="Admin credentials already configured")
+    clean_user = security.sanitize_header_value(body.username, 64)
+    enc = crypto_vault.encrypt_json(
+        {"username": clean_user, "passwordHash": _hash_admin_passcode(body.passcode)},
+        context="admin-credentials",
+    )
+    db.set_app_setting("admin_creds_enc", enc)
+    token = crypto_vault.encrypt_json(
+        {"role": "admin", "user": clean_user, "exp": int(_t.time()) + 43200},
+        context="admin-session",
+    )
+    security.audit("admin_setup", "Encrypted admin username & password initialized", request.client.host if request.client else "", "info")
+    return {"token": token, "configured": True, "username": clean_user}
+
+
+@app.post("/api/admin/login")
+async def api_admin_login(body: AdminAuthRequest, request: Request) -> dict[str, Any]:
+    import hmac
+    import time as _t
+    ip = request.client.host if request.client else ""
+    env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
+    env_user = os.environ.get("SIMPPOD_ADMIN_USER", "admin").strip()
+    creds = _load_encrypted_admin_creds()
+    ok = False
+    clean_user = security.sanitize_header_value(body.username, 64)
+
+    if env_key:
+        ok = hmac.compare_digest(clean_user, env_user) and hmac.compare_digest(body.passcode, env_key)
+    elif creds:
+        stored_user = str(creds.get("username") or "")
+        stored_hash = str(creds.get("passwordHash") or "")
+        ok = hmac.compare_digest(clean_user, stored_user) and _verify_admin_passcode(body.passcode, stored_hash)
+    else:
+        raise HTTPException(status_code=400, detail="Admin credentials not set up yet")
+
+    if not ok:
+        security.audit("admin_login_failed", "Invalid admin username or password", ip, "warn")
+        raise HTTPException(status_code=401, detail="Invalid admin username or password")
+
+    token = crypto_vault.encrypt_json(
+        {"role": "admin", "user": clean_user, "exp": int(_t.time()) + 43200},
+        context="admin-session",
+    )
+    security.audit("admin_login", f"Admin session started ({crypto_vault.mask_secret(clean_user)})", ip, "info")
+    return {"token": token, "username": clean_user}
+
+
+@app.post("/api/admin/update-credentials")
+async def api_admin_update_credentials(body: AdminAuthRequest, request: Request) -> dict[str, Any]:
+    _require_admin_session(request)
+    clean_user = security.sanitize_header_value(body.username, 64)
+    enc = crypto_vault.encrypt_json(
+        {"username": clean_user, "passwordHash": _hash_admin_passcode(body.passcode)},
+        context="admin-credentials",
+    )
+    db.set_app_setting("admin_creds_enc", enc)
+    security.audit("admin_creds_updated", "Admin username & password rotated", request.client.host if request.client else "", "info")
+    return {"ok": True, "username": clean_user}
+
+
+class AdminAdsConfigReq(BaseModel):
+    enabled: bool = True
+    adClient: str = ""
+    slotLobby: str = ""
+    slotChat: str = ""
+    admobAppId: str = ""
+    admobBannerId: str = ""
+    sponsorTitle: str = ""
+    sponsorText: str = ""
+    sponsorCta: str = "Visit Sponsor"
+    sponsorUrl: str = ""
+    sponsorImage: str = ""
+
+
+class AdminSiteConfigReq(BaseModel):
+    announcementEnabled: bool = False
+    announcementText: str = Field(default="", max_length=240)
+    allowOpenSharing: bool = True
+    allowBroadcastCreation: bool = True
+    githubRepo: str = Field(default=GITHUB_REPO, max_length=120)
+
+
+@app.post("/api/admin/ads")
+async def api_admin_save_ads(body: AdminAdsConfigReq, request: Request) -> dict[str, Any]:
+    _require_admin_session(request)
+    payload = body.model_dump()
+    if payload["sponsorUrl"].strip():
+        payload["sponsorUrl"] = security.validate_public_https_url(payload["sponsorUrl"].strip(), allow_http=True)
+    if payload["sponsorImage"].strip():
+        payload["sponsorImage"] = security.validate_public_https_url(payload["sponsorImage"].strip(), allow_http=True)
+    enc = crypto_vault.encrypt_json(payload, context="admin-ads-config")
+    db.set_app_setting("admin_ads_config_enc", enc)
+    security.audit("admin_ads_updated", f"enabled={body.enabled}", request.client.host if request.client else "", "info")
+    return {"ok": True, "adsConfig": await api_ads_config()}
+
+
+@app.post("/api/admin/site-config")
+async def api_admin_save_site_config(body: AdminSiteConfigReq, request: Request) -> dict[str, Any]:
+    import json as _j
+    _require_admin_session(request)
+    payload = body.model_dump()
+    payload["announcementText"] = security.sanitize_header_value(payload["announcementText"], 240)
+    db.set_app_setting("admin_site_config", _j.dumps(payload))
+    security.audit("admin_site_config_updated", f"announce={body.announcementEnabled}", request.client.host if request.client else "", "info")
+    return {"ok": True, "siteConfig": payload}
+
+
+@app.get("/api/admin/overview")
+async def api_admin_overview(request: Request) -> dict[str, Any]:
+    sess = _require_admin_session(request)
+    rooms = broadcast_service.list_rooms()
+    active_listeners = sum(len(r.get("listeners") or []) for r in rooms)
+    stats = db.get_admin_overview_stats()
+    return {
+        **stats,
+        "adminUser": sess.get("user", "Admin"),
+        "activeRoomsCount": len(rooms),
+        "activeListenersCount": active_listeners,
+        "liveRooms": rooms,
+        "ratingSummary": db.get_rating_summary(),
+        "adStats": db.get_ad_stats(),
+        "adsConfig": await api_ads_config(),
+        "adsRaw": _load_admin_ads_overrides(),
+        "siteConfig": _load_site_config(),
+        "mlProfile": ml_recommender.get_profile(),
+        "connectedAccounts": db.list_service_connections(),
+        "securityStatus": security.owasp_checklist_summary(
+            crypto_vault.vault_algorithm(),
+            len(db.list_service_connections()),
+            db.list_security_events(limit=20),
+        ),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1120,7 +1980,7 @@ async def pwa_service_worker() -> FileResponse:
 @app.get("/robots.txt", response_class=PlainTextResponse)
 async def seo_robots(request: Request) -> str:
     base = str(request.base_url).rstrip("/")
-    return f"User-agent: *\nAllow: /\nAllow: /player\nAllow: /download\nAllow: /share/\nAllow: /listen/\nDisallow: /api/\nDisallow: /ws/\nSitemap: {base}/sitemap.xml\n"
+    return f"User-agent: *\nAllow: /\nAllow: /player\nAllow: /download\nAllow: /share/\nAllow: /listen/\nDisallow: /api/\nDisallow: /ws/\nDisallow: /admin\nSitemap: {base}/sitemap.xml\n"
 
 
 @app.get("/sitemap.xml")
@@ -1170,6 +2030,15 @@ async def serve_app(request: Request) -> Response:
         request,
         "SimpPod — Music Streaming, Live Broadcast & Studio Audio Player",
         "Stream songs, download tracks offline, sync public playlists, tune Studio Audio EQ, and listen together live with real-time chat.",
+    )
+
+
+@app.get("/admin")
+async def serve_admin(request: Request) -> Response:
+    return _render_seo_html(
+        request,
+        "SimpPod Admin Panel",
+        "Encrypted owner dashboard for SimpPod live monitoring & security.",
     )
 
 

@@ -669,6 +669,268 @@ class SimpPodApiTests(unittest.TestCase):
         self.assertEqual(body["totalRatings"], 2)
         self.assertAlmostEqual(body["averageRating"], 4.5)
 
+    def test_follow_artist_ml_mix_and_resolve(self) -> None:
+        # Follow an artist and confirm ML preferences/profile updates
+        f = self.client.post(
+            "/api/artists/follow",
+            json={
+                "channelId": "UCmarias123",
+                "name": "The Marías",
+                "thumbnail": "https://yt3.googleusercontent.com/test",
+                "subscribers": "1.2M",
+            },
+        )
+        self.assertEqual(f.status_code, 200)
+        fbody = f.json()
+        self.assertIn("The Marías", fbody["profile"]["favArtists"])
+        self.assertEqual(len(fbody["followedArtists"]), 1)
+
+        # Follow second artist so smart-mix?mode=artists queries & interleaves multiple followed artists
+        self.client.post(
+            "/api/artists/follow",
+            json={"channelId": "UCTame456", "name": "Tame Impala"},
+        )
+
+        async def _fake_search(q: str, filter_type: str = "", limit: int = 14):
+            if "Tame Impala" in q:
+                return {
+                    "tracks": [
+                        {"videoId": "ti1", "title": "Let It Happen", "artist": "Tame Impala", "durationSec": 467},
+                        {"videoId": "ti2", "title": "Dracula", "artist": "Tame Impala", "durationSec": 210},
+                    ],
+                    "albums": [{"browseId": "MPREb_ti", "title": "Currents", "artist": "Tame Impala"}],
+                }
+            return {
+                "tracks": [
+                    {"videoId": "tm1", "title": "No One Noticed", "artist": "The Marías", "durationSec": 236},
+                    {"videoId": "tm2", "title": "Cariño", "artist": "The Marías", "durationSec": 259},
+                ],
+                "albums": [{"browseId": "MPREb_tm", "title": "Submarine", "artist": "The Marías"}],
+            }
+
+        with mock.patch("backend.ytmusic_service.search_ytmusic", side_effect=_fake_search):
+            mix = self.client.get("/api/ml/smart-mix?mode=artists")
+        self.assertEqual(mix.status_code, 200)
+        mbody = mix.json()
+        artists_in_mix = [tr["artist"] for tr in mbody["tracks"]]
+        self.assertIn("The Marías", artists_in_mix)
+        self.assertIn("Tame Impala", artists_in_mix)
+
+        # Artist resolve includes albums, singles, soloSongs, and followed flag
+        fake_artist_payload = {
+            "channelId": "UCmarias123",
+            "name": "The Marías",
+            "description": "",
+            "subscribers": "1.2M",
+            "thumbnail": "",
+            "songs": [{"videoId": "tm1", "title": "No One Noticed", "artist": "The Marías", "isSolo": True}],
+            "soloSongs": [{"videoId": "tm1", "title": "No One Noticed", "artist": "The Marías", "isSolo": True}],
+            "albums": [{"browseId": "MPREb_tm", "title": "Submarine", "year": "2024", "thumbnail": ""}],
+            "singles": [{"browseId": "MPREb_sg", "title": "No One Noticed (Single)", "year": "2024", "thumbnail": ""}],
+        }
+        with mock.patch("backend.ytmusic_service.resolve_artist", AsyncMock(return_value=fake_artist_payload)):
+            res = self.client.get("/api/artist-resolve?name=The+Mar%C3%ADas&channelId=UCmarias123")
+        self.assertEqual(res.status_code, 200)
+        abody = res.json()
+        self.assertTrue(abody["followed"])
+        self.assertEqual(len(abody["albums"]), 1)
+        self.assertEqual(len(abody["singles"]), 1)
+        self.assertEqual(len(abody["soloSongs"]), 1)
+
+        # Unfollow removes from followed_artists & ML favArtists
+        u = self.client.post("/api/artists/unfollow", json={"channelId": "UCmarias123", "name": "The Marías"})
+        self.assertEqual(u.status_code, 200)
+        self.assertTrue(u.json()["ok"])
+        self.assertNotIn("The Marías", u.json()["profile"]["favArtists"])
+
+    def test_import_backup_zip_and_privacy(self) -> None:
+        import io
+        import sqlite3
+        import zipfile
+
+        tmp_db = Path(self._tmp.name) / "mock_music_backup.db"
+        conn = sqlite3.connect(str(tmp_db))
+        conn.executescript(
+            """
+            CREATE TABLE local_playlist (id INTEGER PRIMARY KEY, title TEXT, tracks TEXT);
+            CREATE TABLE pair_song_local_playlist (id INTEGER PRIMARY KEY, playlistId INTEGER, songId TEXT, position INTEGER);
+            CREATE TABLE song (videoId TEXT PRIMARY KEY, title TEXT, artistName TEXT, artistId TEXT, albumName TEXT, albumId TEXT, durationSeconds INTEGER, thumbnails TEXT, liked INTEGER, favoriteAt INTEGER);
+            CREATE TABLE artist (channelId TEXT PRIMARY KEY, name TEXT, thumbnails TEXT, followed INTEGER);
+            INSERT INTO local_playlist VALUES (4, 'W Playlist', '["v1"]');
+            INSERT INTO pair_song_local_playlist VALUES (1, 4, 'v1', 0);
+            INSERT INTO song VALUES ('v1', 'No One Noticed', '["The Marías"]', '["UCm1"]', 'Submarine', 'MPREb_1', 236, '', 1, 1000);
+            INSERT INTO song VALUES ('v2', 'Dracula', '["Tame Impala"]', '["UCti1"]', 'Deadbeat', 'MPREb_2', 210, '', 1, 900);
+            INSERT INTO artist VALUES ('UCm1', 'The Marías', '', 1);
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("settings.preferences_pb", b"SECRET_PREF_DATA")
+            zf.writestr("Music Database", tmp_db.read_bytes())
+
+        res = self.client.post(
+            "/api/playlists/import-backup",
+            files={"file": ("test.backup", buf.getvalue(), "application/octet-stream")},
+            data={"includeLocal": "true", "includeLiked": "true", "includeLibrary": "true", "includeArtists": "true"},
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        names = [p["name"] for p in body["playlists"]]
+        self.assertIn("W Playlist", names)
+        self.assertIn("Liked Songs (Backup)", names)
+        self.assertEqual(body["playlists"][0]["tracks"][0]["artist"], "The Marías")
+        self.assertEqual(len(body["followedArtists"]), 1)
+        self.assertIn("The Marías", body["profile"]["favArtists"])
+
+    def test_encryption_vault_and_owasp_hardening(self) -> None:
+        from backend import crypto_vault
+
+        secret_obj = {"cookie": "SAPISID=supersecretcookie123456"}
+        token = crypto_vault.encrypt_json(secret_obj, context="conn:ytmusic")
+        self.assertNotIn("supersecretcookie", token)
+        self.assertEqual(crypto_vault.decrypt_json(token, context="conn:ytmusic"), secret_obj)
+
+        # Wrong context / tampered ciphertext must fail AEAD integrity check
+        with self.assertRaises(ValueError):
+            crypto_vault.decrypt_json(token, context="conn:spotify")
+        tampered = token[:-4] + ("AAAA" if not token.endswith("AAAA") else "BBBB")
+        with self.assertRaises(ValueError):
+            crypto_vault.decrypt_json(tampered, context="conn:ytmusic")
+
+        # Encrypted export & passphrase unlock
+        exp = self.client.post(
+            "/api/vault/export-encrypted",
+            json={"playlists": [{"name": "Favs", "tracks": [{"videoId": "v1", "title": "Song 1"}]}], "passphrase": "my-secret-pass"},
+        )
+        self.assertEqual(exp.status_code, 200)
+        bundle = exp.json()["bundle"]
+        self.assertTrue(bundle.startswith("spv1p:"))
+
+        # Import encrypted bundle back with wrong passphrase -> 400
+        bad = self.client.post(
+            "/api/playlists/import-backup?filename=lib.enc",
+            content=bundle.encode("utf-8"),
+            headers={"X-Backup-Passphrase": "wrong"},
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        # Import with right passphrase -> 200
+        good = self.client.post(
+            "/api/playlists/import-backup?filename=lib.enc",
+            content=bundle.encode("utf-8"),
+            headers={"X-Backup-Passphrase": "my-secret-pass"},
+        )
+        self.assertEqual(good.status_code, 200)
+        self.assertEqual(good.json()["playlists"][0]["name"], "Favs")
+
+        # OWASP A01 CSRF block for cross-origin POST & A10 SSRF block for artwork proxy
+        csrf = self.client.post("/api/ratings", json={"raterId": "x", "stars": 5}, headers={"Origin": "https://evil.example"})
+        self.assertEqual(csrf.status_code, 403)
+        ssrf = self.client.get("/api/artwork-proxy?url=https://evil-i.ytimg.com/a.jpg")
+        self.assertEqual(ssrf.status_code, 400)
+        ssrf_meta = self.client.post(
+            "/api/sonora/subsonic",
+            json={"serverUrl": "http://169.254.169.254/latest", "username": "a", "password": "b"},
+        )
+        self.assertEqual(ssrf_meta.status_code, 400)
+
+        # OWASP A05 security headers present on /player and /api/security/status
+        pl_page = self.client.get("/player")
+        self.assertEqual(pl_page.headers.get("x-content-type-options"), "nosniff")
+        self.assertIn("default-src 'self'", pl_page.headers.get("content-security-policy", ""))
+        sec = self.client.get("/api/security/status")
+        self.assertEqual(sec.status_code, 200)
+        self.assertEqual(sec.headers.get("cache-control"), "no-store, no-cache, must-revalidate")
+
+    def test_download_folders_separated_and_cover_resolved(self) -> None:
+        tracks_dir = download_service.get_tracks_dir()
+        thumbs_dir = download_service.get_thumbnails_dir()
+        self.assertEqual(tracks_dir.name, "tracks")
+        self.assertEqual(thumbs_dir.name, "thumbnails")
+        self.assertNotEqual(tracks_dir, thumbs_dir)
+
+        audio_f = tracks_dir / "abcDEF12345.m4a"
+        thumb_f = thumbs_dir / "abcDEF12345.jpg"
+        audio_f.write_bytes(b"fake_audio_bytes" * 100)
+        thumb_f.write_bytes(b"fake_jpg_bytes" * 50)
+        db.upsert_offline_track(
+            video_id="abcDEF12345",
+            title="Offline Song",
+            artist="The Marías",
+            album="Submarine",
+            duration="3:10",
+            duration_sec=190,
+            thumbnail="https://i.ytimg.com/vi/abcDEF12345/sddefault.jpg",
+            file_path=str(audio_f),
+            cover_path=str(thumb_f),
+            file_size=audio_f.stat().st_size,
+            mime_type="audio/mp4",
+        )
+        listed = self.client.get("/api/offline/tracks").json()["tracks"]
+        self.assertEqual(listed[0]["thumbnail"], "/api/offline/cover/abcDEF12345")
+        cov = self.client.get("/api/offline/cover/abcDEF12345")
+        self.assertEqual(cov.status_code, 200)
+        self.assertEqual(cov.headers.get("content-type"), "image/jpeg")
+
+    def test_encrypted_admin_auth_and_account_connections(self) -> None:
+        # Unauthorized overview blocked
+        self.assertEqual(self.client.get("/api/admin/overview").status_code, 401)
+        self.assertFalse(self.client.get("/api/admin/status").json()["configured"])
+
+        # /admin route renders SPA shell & robots.txt disallows /admin
+        self.assertEqual(self.client.get("/admin").status_code, 200)
+        self.assertIn("Disallow: /admin", self.client.get("/robots.txt").text)
+
+        # Setup encrypted username + password
+        setup = self.client.post("/api/admin/setup", json={"username": "owner_rishu", "passcode": "StrongPass!99"})
+        self.assertEqual(setup.status_code, 200)
+        tok = setup.json()["token"]
+
+        # Verify SQLite app_settings contains ciphertext, NOT plaintext username or password
+        raw_stored = db.get_app_setting("admin_creds_enc") or ""
+        self.assertNotIn("owner_rishu", raw_stored)
+        self.assertNotIn("StrongPass!99", raw_stored)
+
+        # Wrong login -> 401; valid login -> 200 + overview
+        self.assertEqual(
+            self.client.post("/api/admin/login", json={"username": "owner_rishu", "passcode": "wrong"}).status_code,
+            401,
+        )
+        login = self.client.post("/api/admin/login", json={"username": "owner_rishu", "passcode": "StrongPass!99"})
+        self.assertEqual(login.status_code, 200)
+        ov = self.client.get("/api/admin/overview", headers={"X-Admin-Token": tok})
+        self.assertEqual(ov.status_code, 200)
+        self.assertEqual(ov.json()["adminUser"], "owner_rishu")
+
+        # Save live ads & notice banner via admin API
+        ad_save = self.client.post(
+            "/api/admin/ads",
+            headers={"X-Admin-Token": tok},
+            json={"enabled": True, "sponsorTitle": "Test Audio", "sponsorUrl": "https://example.com"},
+        )
+        self.assertEqual(ad_save.status_code, 200)
+        self.assertEqual(self.client.get("/api/ads/config").json()["sponsor"]["title"], "Test Audio")
+        sc_save = self.client.post(
+            "/api/admin/site-config",
+            headers={"X-Admin-Token": tok},
+            json={"announcementEnabled": True, "announcementText": "Live v1.2 out!"},
+        )
+        self.assertEqual(sc_save.status_code, 200)
+        self.assertEqual(self.client.get("/api/app/site-config").json()["announcementText"], "Live v1.2 out!")
+
+        # Apple Music token stored encrypted with masked hint only
+        app_conn = self.client.post(
+            "/api/auth/connect/apple",
+            json={"mediaUserToken": "mut_secret_token_xyz9876", "developerToken": "dev_jwt_12345"},
+        )
+        self.assertEqual(app_conn.status_code, 200)
+        conns = self.client.get("/api/auth/connections").json()["connections"]
+        self.assertEqual(conns[0]["provider"], "apple")
+        self.assertNotIn("xyz9876", str(conns))
+
 
 if __name__ == "__main__":
     unittest.main()

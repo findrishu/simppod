@@ -11,11 +11,20 @@ build/
 dist/
 *.spec
 *.log
+*.exe
+*.apk
 
-# Local user data, SQLite DB & offline downloaded audio
-data/*.db
-data/*.db-*
-data/downloads/
+# Local user data, backups, vault keys, cookies & offline downloads (tracks/ + thumbnails/)
+data/
+*.db
+*.db-*
+*.sqlite*
+*.backup
+*.bak
+*.enc
+.simppod_vault.key
+.env
+cookies.txt
 
 # OS / IDE
 .DS_Store
@@ -25,6 +34,7 @@ Thumbs.db
 .vercel/
 
 # External reference archives (keep local only; never push/bundle to Vercel)
+references/
 SimpMusic-dev/
 sonora-main/
 

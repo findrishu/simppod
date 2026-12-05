@@ -13,7 +13,7 @@ import yt_dlp
 
 from .ytmusic_service import DEFAULT_PLAYER_CLIENTS, _JS_RUNTIMES, get_ytdlp_cookiefile
 
-from . import db
+from . import db, security
 
 _MIME_MAP = {
     ".m4a": "audio/mp4",
@@ -26,8 +26,22 @@ _MIME_MAP = {
 
 
 def get_downloads_dir() -> Path:
-    """Store offline downloads alongside the active SQLite DB folder."""
+    """Root downloads folder alongside active SQLite DB folder."""
     d = db.DB_PATH.parent / "downloads"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def get_tracks_dir() -> Path:
+    """Dedicated folder strictly for offline audio tracks."""
+    d = get_downloads_dir() / "tracks"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def get_thumbnails_dir() -> Path:
+    """Dedicated folder strictly for offline song thumbnails / album art."""
+    d = get_downloads_dir() / "thumbnails"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -37,13 +51,17 @@ def _safe_id(video_id: str) -> str:
 
 
 def _download_audio_sync(video_id: str) -> tuple[Path, str, int]:
-    downloads_dir = get_downloads_dir()
+    if not security.is_valid_video_id(video_id):
+        raise ValueError("Invalid track videoId")
+    tracks_dir = get_tracks_dir()
+    legacy_dir = get_downloads_dir()
     safe = _safe_id(video_id)
-    for existing in downloads_dir.glob(f"{safe}.*"):
-        if existing.suffix.lower() in _MIME_MAP and existing.stat().st_size > 0:
-            return existing, _MIME_MAP[existing.suffix.lower()], existing.stat().st_size
+    for folder in (tracks_dir, legacy_dir):
+        for existing in folder.glob(f"{safe}.*"):
+            if existing.suffix.lower() in _MIME_MAP and existing.stat().st_size > 0:
+                return existing, _MIME_MAP[existing.suffix.lower()], existing.stat().st_size
 
-    outtmpl = str(downloads_dir / f"{safe}.%(ext)s")
+    outtmpl = str(tracks_dir / f"{safe}.%(ext)s")
     cookiefile = get_ytdlp_cookiefile()
     url = f"https://www.youtube.com/watch?v={video_id}"
     last_exc: Exception | None = None
@@ -67,7 +85,7 @@ def _download_audio_sync(video_id: str) -> tuple[Path, str, int]:
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=True)
-            matches = [p for p in downloads_dir.glob(f"{safe}.*") if p.suffix.lower() in _MIME_MAP and p.stat().st_size > 0]
+            matches = [p for p in tracks_dir.glob(f"{safe}.*") if p.suffix.lower() in _MIME_MAP and p.stat().st_size > 0]
             if matches:
                 break
         except Exception as exc:
@@ -77,9 +95,9 @@ def _download_audio_sync(video_id: str) -> tuple[Path, str, int]:
                 raise
 
     ext = (info or {}).get("ext") or "m4a"
-    target = downloads_dir / f"{safe}.{ext}"
+    target = tracks_dir / f"{safe}.{ext}"
     if not target.exists() or target.stat().st_size == 0:
-        matches = [p for p in downloads_dir.glob(f"{safe}.*") if p.suffix.lower() in _MIME_MAP and p.stat().st_size > 0]
+        matches = [p for p in tracks_dir.glob(f"{safe}.*") if p.suffix.lower() in _MIME_MAP and p.stat().st_size > 0]
         if not matches:
             if last_exc:
                 raise last_exc
@@ -90,21 +108,35 @@ def _download_audio_sync(video_id: str) -> tuple[Path, str, int]:
 
 
 async def _cache_cover(video_id: str, thumb_url: str) -> str:
-    if not thumb_url or not thumb_url.startswith("http"):
-        return ""
-    downloads_dir = get_downloads_dir()
+    thumbs_dir = get_thumbnails_dir()
+    legacy_dir = get_downloads_dir()
     safe = _safe_id(video_id)
-    cover_path = downloads_dir / f"{safe}.jpg"
+    cover_path = thumbs_dir / f"{safe}.jpg"
     if cover_path.exists() and cover_path.stat().st_size > 0:
         return str(cover_path)
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0), follow_redirects=True) as client:
-            resp = await client.get(thumb_url)
-            if resp.status_code == 200 and len(resp.content) > 200:
-                cover_path.write_bytes(resp.content)
-                return str(cover_path)
-    except Exception:
-        pass
+    legacy_cover = legacy_dir / f"{safe}.jpg"
+    if legacy_cover.exists() and legacy_cover.stat().st_size > 0:
+        return str(legacy_cover)
+
+    candidates = []
+    if thumb_url and thumb_url.startswith("http"):
+        try:
+            candidates.append(security.validate_public_https_url(thumb_url, allow_http=False))
+        except Exception:
+            pass
+    if security.is_valid_video_id(video_id):
+        candidates.append(f"https://i.ytimg.com/vi/{video_id}/sddefault.jpg")
+        candidates.append(f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg")
+
+    for cand in candidates:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0), follow_redirects=True) as client:
+                resp = await client.get(cand)
+                if resp.status_code == 200 and len(resp.content) > 200:
+                    cover_path.write_bytes(resp.content)
+                    return str(cover_path)
+        except Exception:
+            continue
     return ""
 
 
@@ -137,18 +169,26 @@ def resolve_local_audio_file(video_id: str) -> tuple[Path, str] | None:
     rec = db.get_offline_track(video_id)
     if rec:
         p = Path(rec["filePath"])
-        if p.exists() and p.is_file() and p.stat().st_size > 0:
-            return p, rec["mimeType"]
+        for cand in (p, get_tracks_dir() / p.name):
+            if cand.exists() and cand.is_file() and cand.stat().st_size > 0:
+                return cand, rec["mimeType"]
     return None
 
 
 def resolve_local_cover_file(video_id: str) -> Path | None:
     """Return local cached artwork file path if present."""
     rec = db.get_offline_track(video_id)
-    if rec and rec.get("coverPath"):
-        p = Path(rec["coverPath"])
-        if p.exists() and p.is_file():
-            return p
+    if rec:
+        raw_cover = rec.get("coverPath") or ""
+        cands = []
+        if raw_cover:
+            p = Path(raw_cover)
+            cands.extend([p, get_thumbnails_dir() / p.name])
+        safe = _safe_id(video_id)
+        cands.append(get_thumbnails_dir() / f"{safe}.jpg")
+        for cand in cands:
+            if cand.exists() and cand.is_file() and cand.stat().st_size > 0:
+                return cand
     return None
 
 
