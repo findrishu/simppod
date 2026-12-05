@@ -91,7 +91,7 @@ async def _owasp_security_middleware(request: Request, call_next):
     # A01: Cross-origin CSRF protection for state-changing API routes
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and path.startswith("/api/"):
         origin = request.headers.get("origin")
-        req_host = request.headers.get("host")
+        req_host = request.headers.get("x-forwarded-host") or request.headers.get("host")
         if origin and not security.is_allowed_mutating_origin(origin, req_host):
             security.audit("csrf_blocked", f"{request.method} {path} from {origin}", client_ip, "warn")
             return JSONResponse({"detail": "Cross-origin state mutation blocked"}, status_code=403)
@@ -1309,9 +1309,10 @@ def _load_encrypted_admin_creds() -> dict[str, Any] | None:
 @app.get("/api/admin/status")
 async def api_admin_status() -> dict[str, Any]:
     env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
+    env_hash = os.environ.get("SIMPPOD_ADMIN_KEY_HASH", "").strip()
     creds = _load_encrypted_admin_creds()
     return {
-        "configured": bool(env_key or creds),
+        "configured": bool(env_key or env_hash or creds),
         "cipher": crypto_vault.vault_algorithm(),
     }
 
@@ -1320,7 +1321,8 @@ async def api_admin_status() -> dict[str, Any]:
 async def api_admin_setup(body: AdminAuthRequest, request: Request) -> dict[str, Any]:
     import time as _t
     env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
-    if env_key or _load_encrypted_admin_creds():
+    env_hash = os.environ.get("SIMPPOD_ADMIN_KEY_HASH", "").strip()
+    if env_key or env_hash or _load_encrypted_admin_creds():
         raise HTTPException(status_code=409, detail="Admin credentials already configured")
     clean_user = security.sanitize_header_value(body.username, 64)
     enc = crypto_vault.encrypt_json(
@@ -1342,12 +1344,15 @@ async def api_admin_login(body: AdminAuthRequest, request: Request) -> dict[str,
     import time as _t
     ip = request.client.host if request.client else ""
     env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
+    env_hash = os.environ.get("SIMPPOD_ADMIN_KEY_HASH", "").strip()
     env_user = os.environ.get("SIMPPOD_ADMIN_USER", "admin").strip()
     creds = _load_encrypted_admin_creds()
     ok = False
     clean_user = security.sanitize_header_value(body.username, 64)
 
-    if env_key:
+    if env_hash:
+        ok = hmac.compare_digest(clean_user, env_user) and _verify_admin_passcode(body.passcode, env_hash)
+    elif env_key:
         ok = hmac.compare_digest(clean_user, env_user) and hmac.compare_digest(body.passcode, env_key)
     elif creds:
         stored_user = str(creds.get("username") or "")
@@ -1532,9 +1537,10 @@ def _load_encrypted_admin_creds() -> dict[str, Any] | None:
 @app.get("/api/admin/status")
 async def api_admin_status() -> dict[str, Any]:
     env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
+    env_hash = os.environ.get("SIMPPOD_ADMIN_KEY_HASH", "").strip()
     creds = _load_encrypted_admin_creds()
     return {
-        "configured": bool(env_key or creds),
+        "configured": bool(env_key or env_hash or creds),
         "cipher": crypto_vault.vault_algorithm(),
     }
 
@@ -1543,7 +1549,8 @@ async def api_admin_status() -> dict[str, Any]:
 async def api_admin_setup(body: AdminAuthRequest, request: Request) -> dict[str, Any]:
     import time as _t
     env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
-    if env_key or _load_encrypted_admin_creds():
+    env_hash = os.environ.get("SIMPPOD_ADMIN_KEY_HASH", "").strip()
+    if env_key or env_hash or _load_encrypted_admin_creds():
         raise HTTPException(status_code=409, detail="Admin credentials already configured")
     clean_user = security.sanitize_header_value(body.username, 64)
     enc = crypto_vault.encrypt_json(
@@ -1565,12 +1572,15 @@ async def api_admin_login(body: AdminAuthRequest, request: Request) -> dict[str,
     import time as _t
     ip = request.client.host if request.client else ""
     env_key = os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
+    env_hash = os.environ.get("SIMPPOD_ADMIN_KEY_HASH", "").strip()
     env_user = os.environ.get("SIMPPOD_ADMIN_USER", "admin").strip()
     creds = _load_encrypted_admin_creds()
     ok = False
     clean_user = security.sanitize_header_value(body.username, 64)
 
-    if env_key:
+    if env_hash:
+        ok = hmac.compare_digest(clean_user, env_user) and _verify_admin_passcode(body.passcode, env_hash)
+    elif env_key:
         ok = hmac.compare_digest(clean_user, env_user) and hmac.compare_digest(body.passcode, env_key)
     elif creds:
         stored_user = str(creds.get("username") or "")

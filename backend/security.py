@@ -114,23 +114,26 @@ def is_allowed_mutating_origin(origin: str | None, request_host: str | None) -> 
     if parsed.scheme not in ("http", "https"):
         return False
     origin_netloc = (parsed.netloc or "").lower()
-    req_netloc = (request_host or "").lower()
+    req_netloc = (request_host or "").split(",")[0].strip().lower()
     if origin_netloc == req_netloc:
         return True
-    # Allow localhost / loopback development & Electron/Android WebView origins
+    # Allow localhost / loopback development & Electron/Android WebView origins & Vercel preview URLs
     origin_host = (parsed.hostname or "").lower()
-    if origin_host in ("127.0.0.1", "localhost", "0.0.0.0"):
+    if origin_host in ("127.0.0.1", "localhost", "0.0.0.0") or origin_host.endswith(".vercel.app"):
         return True
     return False
 
 
 def audit(event_type: str, detail: str = "", client_ip: str = "", severity: str = "info") -> None:
-    """Record sanitized security audit event without ever storing tokens/secrets (OWASP A09)."""
+    """Record sanitized security audit event without ever storing tokens, passwords, or raw IPs (OWASP A09)."""
     try:
+        import hashlib
+        ip_clean = sanitize_header_value(client_ip, max_len=64)
+        ip_hash = hashlib.sha256(ip_clean.encode("utf-8")).hexdigest()[:12] if ip_clean else ""
         db.record_security_event(
             event_type=event_type[:60],
             detail=sanitize_header_value(detail, max_len=240),
-            client_ip=sanitize_header_value(client_ip, max_len=64),
+            client_ip=ip_hash,
             severity=severity[:16],
         )
     except Exception:

@@ -146,7 +146,7 @@ def _hkdf_sha256(ikm: bytes, info: bytes, length: int = 32) -> bytes:
 
 
 def get_master_key() -> bytes:
-    """Return a 32-byte master key from SIMPPOD_VAULT_KEY or persisted keyfile."""
+    """Return a 32-byte master key from SIMPPOD_VAULT_KEY, Vercel env seed, or persisted keyfile."""
     env_key = os.environ.get("SIMPPOD_VAULT_KEY", "").strip()
     if env_key:
         try:
@@ -156,6 +156,15 @@ def get_master_key() -> bytes:
         except Exception:
             pass
         return hashlib.sha256(env_key.encode("utf-8")).digest()
+
+    # On serverless platforms (e.g. Vercel), derive a consistent multi-instance key from admin secret if present
+    if os.environ.get("VERCEL") == "1":
+        seed = (
+            os.environ.get("SIMPPOD_ADMIN_KEY_HASH", "").strip()
+            or os.environ.get("SIMPPOD_ADMIN_KEY", "").strip()
+        )
+        if seed:
+            return hashlib.sha256(f"simppod-serverless-vault-v1:{seed}".encode("utf-8")).digest()
 
     kpath = _vault_key_path()
     kpath.parent.mkdir(parents=True, exist_ok=True)
