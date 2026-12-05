@@ -444,8 +444,7 @@ async def api_stream(
                     if key.lower() not in {"host", "range"}
                 }
                 upstream_headers.setdefault("User-Agent", "Mozilla/5.0")
-                if range_header:
-                    upstream_headers["Range"] = range_header
+                upstream_headers["Range"] = range_header or "bytes=0-"
 
                 client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True)
                 req = client.build_request("GET", stream_url, headers=upstream_headers)
