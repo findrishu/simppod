@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205an";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ao";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205an";
+} from "/static/reactbits.js?v=20261205ao";
 
 const isMobileViewport = typeof window !== "undefined" && window.innerWidth <= 768;
 const isLowPowerDevice = Boolean(
@@ -986,6 +986,7 @@ function App() {
         artist: playable.artist || "",
       });
       if (playable.previewUrl) qs.set("previewUrl", playable.previewUrl);
+      if (playable.saavnId) qs.set("saavnId", playable.saavnId);
       const streamId = playable.videoId || "fallback";
       src = `/api/stream/${encodeURIComponent(streamId)}?${qs.toString()}`;
     }

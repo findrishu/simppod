@@ -667,6 +667,24 @@ async def api_radio_stations(q: str = Query(""), limit: int = Query(30, ge=1, le
     return {"stations": stations}
 
 
+def _compute_bounded_range(range_header: str | None) -> str:
+    """Bound single upstream byte-range fetches to 1 MB so serverless platforms never hit payload caps."""
+    if range_header and range_header.lower().startswith("bytes="):
+        spec = range_header[6:].strip()
+        if "-" in spec:
+            s_part, e_part = spec.split("-", 1)
+            if s_part.isdigit() and not e_part.strip():
+                s_val = int(s_part)
+                return f"bytes={s_val}-{s_val + 1048575}"
+            if s_part.isdigit() and e_part.strip().isdigit():
+                s_val = int(s_part)
+                e_val = int(e_part.strip())
+                if e_val - s_val > 1572863:
+                    e_val = s_val + 1048575
+                return f"bytes={s_val}-{e_val}"
+    return "bytes=0-1048575"
+
+
 @app.get("/api/stream/{video_id}")
 async def api_stream(
     video_id: str,
@@ -674,6 +692,7 @@ async def api_stream(
     title: str = Query(""),
     artist: str = Query(""),
     previewUrl: str = Query(""),
+    saavnId: str = Query(""),
 ):
     """Serve offline audio, YouTube stream with Range support, or public catalog fallback."""
     if video_id not in ("fallback", "direct"):
@@ -694,22 +713,21 @@ async def api_stream(
     range_header = request.headers.get("range")
 
     resolved_vid = video_id
-    if resolved_vid == "fallback" and title.strip():
+    import time as _t
+    yt_bot_cooldown = (
+        os.environ.get("VERCEL") == "1"
+        and not ytmusic_service.get_ytdlp_cookiefile()
+        and _t.time() < ytmusic_service._BOT_BLOCKED_UNTIL
+    )
+    if resolved_vid == "fallback" and title.strip() and not yt_bot_cooldown:
         try:
-            import time as _t
-            skip_yt = (
-                os.environ.get("VERCEL") == "1"
-                and not ytmusic_service.get_ytdlp_cookiefile()
-                and _t.time() < ytmusic_service._BOT_BLOCKED_UNTIL
-            )
-            if not skip_yt:
-                found_vid = await ytmusic_service.resolve_video_id_for_track(title, artist)
-                if found_vid:
-                    resolved_vid = found_vid
+            found_vid = await ytmusic_service.resolve_video_id_for_track(title, artist)
+            if found_vid:
+                resolved_vid = found_vid
         except Exception:
             pass
 
-    if resolved_vid not in ("fallback", "direct"):
+    if resolved_vid not in ("fallback", "direct") and not yt_bot_cooldown:
         try:
             tried_clients: set[str] = set()
             info = await ytmusic_service.resolve_audio_stream(resolved_vid)
@@ -724,17 +742,7 @@ async def api_stream(
                     if key.lower() not in {"host", "range"}
                 }
                 upstream_headers.setdefault("User-Agent", "Mozilla/5.0")
-                bounded_range = "bytes=0-1048575"
-                if range_header and range_header.lower().startswith("bytes="):
-                    spec = range_header[6:].strip()
-                    if "-" in spec:
-                        s_part, e_part = spec.split("-", 1)
-                        if s_part.isdigit() and not e_part.strip():
-                            s_val = int(s_part)
-                            bounded_range = f"bytes={s_val}-{s_val + 1048575}"
-                        elif s_part.isdigit() and e_part.strip().isdigit():
-                            bounded_range = f"bytes={s_part}-{e_part.strip()}"
-                upstream_headers["Range"] = bounded_range
+                upstream_headers["Range"] = _compute_bounded_range(range_header)
 
                 client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True)
                 req = client.build_request("GET", stream_url, headers=upstream_headers)
@@ -780,15 +788,17 @@ async def api_stream(
             title=meta_title,
             artist=meta_artist,
             preview_url=safe_preview,
+            saavn_id=saavnId,
         )
         if previewUrl and sonora_service.is_allowed_fallback_audio(previewUrl):
             if not any(c.get("url") == previewUrl.strip() for c in candidates):
                 pv_mime = "audio/mpeg" if ".mp3" in previewUrl.lower() else "audio/mp4"
                 candidates.append({"url": previewUrl.strip(), "mime": pv_mime, "source": "preview-url"})
         for fb in candidates:
-            fb_headers = {"User-Agent": "Mozilla/5.0"}
-            if range_header:
-                fb_headers["Range"] = range_header
+            fb_headers = {
+                "User-Agent": "Mozilla/5.0",
+                "Range": _compute_bounded_range(range_header),
+            }
             client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True)
             req = client.build_request("GET", fb["url"], headers=fb_headers)
             fb_resp = await client.send(req, stream=True)

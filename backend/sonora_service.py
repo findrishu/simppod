@@ -370,6 +370,7 @@ async def fetch_subsonic_tracks(server_url: str, username: str, password: str, q
 _FALLBACK_AUDIO_HOSTS = (
     "audio-ssl.itunes.apple.com",
     "aac.saavncdn.com",
+    "h.saavncdn.com",
     "preview.saavncdn.com",
 )
 
@@ -385,6 +386,8 @@ def is_allowed_fallback_audio(url: str) -> bool:
     host = parsed.hostname.lower()
     return (
         host in _FALLBACK_AUDIO_HOSTS
+        or host.endswith(".saavncdn.com")
+        or host.endswith(".jio.com")
         or host.endswith(".dzcdn.net")
         or host.endswith(".audius.co")
         or "audius" in host
@@ -411,17 +414,42 @@ _FALLBACK_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
 _FALLBACK_TTL_SEC = 1800
 
 
+def _decrypt_saavn_media_url(enc_b64: str) -> list[str]:
+    """Decrypt JioSaavn DES-ECB signed media URL and return 320/160/96 kbps full-length MP4 variants."""
+    import base64
+    from Cryptodome.Cipher import DES
+
+    raw = base64.b64decode(enc_b64.strip())
+    dec = DES.new(b"38346591", DES.MODE_ECB).decrypt(raw)
+    pad = dec[-1]
+    if 1 <= pad <= 8:
+        dec = dec[:-pad]
+    base_url = dec.decode("utf-8").strip()
+    if base_url.startswith("http://"):
+        base_url = "https://" + base_url[7:]
+    if not is_allowed_fallback_audio(base_url):
+        return []
+    urls: list[str] = []
+    for br in ("_320.mp4", "_160.mp4", "_96.mp4"):
+        cand = base_url.replace("_96.mp4", br).replace("_160.mp4", br)
+        if cand not in urls:
+            urls.append(cand)
+    return urls
+
+
 async def resolve_fallback_candidates(
     title: str = "",
     artist: str = "",
     preview_url: str = "",
+    saavn_id: str = "",
 ) -> list[dict[str, str]]:
-    """Resolve ordered fallback candidates: full-length public streams first, then 30s previews."""
+    """Resolve ordered fallback candidates: full-length public streams (Audius + JioSaavn 320kbps) first, then 30s previews."""
+    import html as _html
     import re as _re
 
     raw_title = (title or "").strip()
     clean_title = _re.sub(
-        r"\s*[\(\[](?:feat\.|ft\.|with|from\s|make my wish)[^\)\]]*[\)\]]",
+        r"\s*[\(\[](?:feat\.|ft\.|with|from\s|make my wish|official\s*(?:video|audio|music\s*video|lyric\s*video))[^\)\]]*[\)\]]",
         "",
         raw_title,
         flags=_re.I,
@@ -432,11 +460,11 @@ async def resolve_fallback_candidates(
     if has_preview:
         pmime = "audio/mpeg" if ".mp3" in preview_url.lower() else "audio/mp4"
         preview_entry = {"url": preview_url.strip(), "mime": pmime, "source": "preview-url"}
-    if not clean_title:
+    if not clean_title and not saavn_id.strip():
         return [preview_entry] if preview_entry else []
 
     query = f"{clean_title} {clean_artist}".strip()
-    cache_key = f"{clean_title.lower()}|{clean_artist.lower()}"
+    cache_key = f"{saavn_id.strip()}|{clean_title.lower()}|{clean_artist.lower()}"
     now = time.time()
     cached = _FALLBACK_CACHE.get(cache_key)
     if cached and (now - cached[0]) < _FALLBACK_TTL_SEC:
@@ -446,8 +474,75 @@ async def resolve_fallback_candidates(
         return items
 
     artist_tokens = [tok for tok in _re.split(r"[^a-z0-9]+", clean_artist.lower()) if len(tok) >= 3]
-    noise_tags = ("remix", "flip", "bootleg", "instrumental", "karaoke", "type beat", "cover", "mashup", "slowed")
+    noise_tags = ("remix", "flip", "bootleg", "instrumental", "karaoke", "type beat", "cover", "mashup", "slowed", "reverb", "lofi")
     allowed_noise = {tag for tag in noise_tags if tag in raw_title.lower()}
+
+    async def _search_saavn_full() -> list[dict[str, str]]:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(6.0, connect=3.0), headers={"User-Agent": "Mozilla/5.0"}) as client:
+                items_to_score: list[dict[str, Any]] = []
+                if saavn_id.strip():
+                    dr = await client.get(
+                        "https://www.jiosaavn.com/api.php",
+                        params={"__call": "song.getDetails", "cc": "in", "_marker": "0", "_format": "json", "pids": saavn_id.strip()},
+                    )
+                    if dr.status_code == 200:
+                        det = (dr.json().get(saavn_id.strip()) or {})
+                        if det.get("encrypted_media_url"):
+                            for u in _decrypt_saavn_media_url(det["encrypted_media_url"]):
+                                return [{"url": u, "mime": "audio/mp4", "source": "saavn"}]
+
+                for search_q in ([query, clean_title] if clean_artist and clean_title else [query]):
+                    r = await client.get(
+                        "https://www.jiosaavn.com/api.php",
+                        params={"__call": "search.getResults", "_format": "json", "_marker": "0", "cc": "in", "q": search_q},
+                    )
+                    if r.status_code == 200:
+                        items_to_score = r.json().get("results") or []
+                        if items_to_score:
+                            break
+
+                t_low = clean_title.lower()
+                scored: list[tuple[int, list[dict[str, str]]]] = []
+                for idx, item in enumerate(items_to_score[:6]):
+                    dur = int(item.get("duration") or 0)
+                    if dur and dur < 60:
+                        continue
+                    s_title = _html.unescape(str(item.get("song") or item.get("title") or "")).lower()
+                    s_art = _html.unescape(
+                        f"{item.get('singers') or ''} {item.get('primary_artists') or ''} {item.get('music') or ''}"
+                    ).lower()
+                    if any(tag in s_title and tag not in allowed_noise for tag in noise_tags):
+                        continue
+                    title_match = (t_low in s_title) or (s_title in t_low)
+                    if not title_match:
+                        # Soft token overlap fallback
+                        t_toks = [w for w in _re.split(r"[^a-z0-9]+", t_low) if len(w) >= 3]
+                        if not t_toks or sum(1 for w in t_toks if w in s_title) < max(1, len(t_toks) // 2):
+                            continue
+                    art_hits = sum(1 for tok in artist_tokens if tok in s_art)
+                    if artist_tokens and art_hits == 0 and idx > 1:
+                        continue
+                    enc_url = str(item.get("encrypted_media_url") or (item.get("more_info") or {}).get("encrypted_media_url") or "")
+                    if not enc_url and item.get("id"):
+                        dr = await client.get(
+                            "https://www.jiosaavn.com/api.php",
+                            params={"__call": "song.getDetails", "cc": "in", "_marker": "0", "_format": "json", "pids": str(item["id"])},
+                        )
+                        if dr.status_code == 200:
+                            enc_url = str((dr.json().get(str(item["id"])) or {}).get("encrypted_media_url") or "")
+                    if not enc_url:
+                        continue
+                    urls = _decrypt_saavn_media_url(enc_url)
+                    if urls:
+                        score = (10 if title_match else 4) + art_hits * 5 - idx
+                        scored.append((score, [{"url": u, "mime": "audio/mp4", "source": "saavn"} for u in urls]))
+                if scored:
+                    scored.sort(key=lambda pair: pair[0], reverse=True)
+                    return scored[0][1]
+        except Exception:
+            pass
+        return []
 
     async def _search_audius() -> dict[str, str] | None:
         try:
@@ -498,23 +593,31 @@ async def resolve_fallback_candidates(
             pass
         return None
 
+    # Always resolve full-length JioSaavn & Audius streams BEFORE falling back to 30s Apple/Deezer previews
+    saavn_hits, audius_hit = await asyncio.gather(
+        _search_saavn_full(),
+        _search_audius(),
+        return_exceptions=True,
+    )
+    results: list[dict[str, str]] = []
+    if isinstance(audius_hit, dict) and audius_hit.get("url"):
+        results.append(audius_hit)
+    if isinstance(saavn_hits, list) and saavn_hits:
+        results.extend(saavn_hits)
+
     if has_preview:
-        audius_hit = await _search_audius()
-        results = [audius_hit] if isinstance(audius_hit, dict) and audius_hit.get("url") else []
         if preview_entry:
             results.append(preview_entry)
+        if results:
+            _FALLBACK_CACHE[cache_key] = (now, results)
         return results
 
-    audius_hit, apple_hits, deezer_res = await asyncio.gather(
-        _search_audius(),
+    apple_hits, deezer_res = await asyncio.gather(
         search_itunes_catalog(query, limit=4),
         search_deezer(query, limit=4),
         return_exceptions=True,
     )
 
-    results: list[dict[str, str]] = []
-    if isinstance(audius_hit, dict) and audius_hit.get("url"):
-        results.append(audius_hit)
     if isinstance(apple_hits, list):
         for tr in apple_hits:
             pu = (tr.get("previewUrl") or "").strip()

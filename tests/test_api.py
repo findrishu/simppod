@@ -931,6 +931,68 @@ class SimpPodApiTests(unittest.TestCase):
         self.assertEqual(conns[0]["provider"], "apple")
         self.assertNotIn("xyz9876", str(conns))
 
+    def test_jiosaavn_full_length_preferred_over_30s_preview(self) -> None:
+        import base64
+        from Cryptodome.Cipher import DES
+        from backend import sonora_service
+
+        def _pad8(b: bytes) -> bytes:
+            pad = 8 - (len(b) % 8)
+            return b + bytes([pad]) * pad
+
+        raw_url = b"https://aac.saavncdn.com/871/demo_96.mp4"
+        enc = base64.b64encode(DES.new(b"38346591", DES.MODE_ECB).encrypt(_pad8(raw_url))).decode("ascii")
+
+        class _FakeSaavnClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url: str, params=None):
+                resp = mock.MagicMock()
+                resp.status_code = 200
+                if "jiosaavn.com" in url:
+                    resp.json.return_value = {
+                        "results": [
+                            {
+                                "id": "karaoke1",
+                                "song": "Kesariya Karaoke",
+                                "singers": "Karaoke Band",
+                                "duration": "240",
+                                "encrypted_media_url": enc,
+                            },
+                            {
+                                "id": "real1",
+                                "song": "Kesariya",
+                                "singers": "Arijit Singh, Pritam",
+                                "duration": "268",
+                                "encrypted_media_url": enc,
+                            },
+                        ]
+                    }
+                else:
+                    resp.json.return_value = {"data": []}
+                return resp
+
+        sonora_service._FALLBACK_CACHE.clear()
+        with mock.patch("backend.sonora_service.httpx.AsyncClient", _FakeSaavnClient):
+            cands = asyncio.run(
+                sonora_service.resolve_fallback_candidates(
+                    title="Kesariya",
+                    artist="Arijit Singh",
+                    preview_url="https://audio-ssl.itunes.apple.com/preview30s.m4a",
+                )
+            )
+        self.assertTrue(len(cands) >= 2)
+        self.assertEqual(cands[0]["source"], "saavn")
+        self.assertIn("_320.mp4", cands[0]["url"])
+        self.assertEqual(cands[-1]["source"], "preview-url")
+
 
 if __name__ == "__main__":
     unittest.main()
