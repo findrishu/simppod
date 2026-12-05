@@ -543,6 +543,27 @@ async def get_ytm_lyrics(video_id: str) -> dict[str, Any] | None:
 
 
 _BOT_BLOCKED_UNTIL = 0.0
+_TRACK_VID_CACHE: dict[str, tuple[float, str]] = {}
+
+
+async def resolve_video_id_for_track(title: str, artist: str = "") -> str | None:
+    """Resolve and cache a YouTube Music videoId for catalog/chart tracks without videoId."""
+    key = f"{(title or '').strip().lower()}|{(artist or '').strip().lower()}"
+    if not key.strip("|"):
+        return None
+    now = time.time()
+    cached = _TRACK_VID_CACHE.get(key)
+    if cached and (now - cached[0]) < 1800:
+        return cached[1]
+    res = await search_ytmusic(f"{title} {artist}".strip(), filter_type="songs", limit=2)
+    tracks = res.get("tracks") or []
+    if not tracks:
+        res = await search_ytmusic(f"{title} {artist}".strip(), limit=2)
+        tracks = res.get("tracks") or []
+    vid = tracks[0].get("videoId") if tracks else None
+    if vid:
+        _TRACK_VID_CACHE[key] = (now, vid)
+    return vid
 
 
 async def resolve_audio_stream(

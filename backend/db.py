@@ -124,6 +124,12 @@ def init_db() -> None:
                 downloaded_at INTEGER NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS broadcast_rooms (
+                room_id TEXT PRIMARY KEY,
+                snapshot_json TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_play_history_video
                 ON play_history(video_id, played_at DESC);
             CREATE INDEX IF NOT EXISTS idx_shared_public
@@ -482,4 +488,42 @@ def delete_offline_track(video_id: str) -> bool:
     """Remove an offline track row from SQLite."""
     with _db_conn() as conn:
         cur = conn.execute("DELETE FROM offline_tracks WHERE video_id = ?", (video_id,))
+        return cur.rowcount > 0
+
+
+def upsert_broadcast_room(room_id: str, snapshot: dict[str, Any]) -> None:
+    """Persist a Broadcast room snapshot to SQLite."""
+    with _db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO broadcast_rooms (room_id, snapshot_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(room_id) DO UPDATE SET
+                snapshot_json = excluded.snapshot_json,
+                updated_at = excluded.updated_at
+            """,
+            (room_id, json.dumps(snapshot), int(time.time())),
+        )
+
+
+def list_broadcast_rooms_db() -> list[dict[str, Any]]:
+    """Load non-expired Broadcast room snapshots from SQLite."""
+    cutoff = int(time.time()) - 21600
+    with _db_conn() as conn:
+        conn.execute("DELETE FROM broadcast_rooms WHERE updated_at < ?", (cutoff,))
+        rows = conn.execute("SELECT snapshot_json FROM broadcast_rooms ORDER BY updated_at DESC").fetchall()
+    return [json.loads(r["snapshot_json"]) for r in rows]
+
+
+def get_broadcast_room_db(room_id: str) -> dict[str, Any] | None:
+    """Load a single Broadcast room snapshot from SQLite."""
+    with _db_conn() as conn:
+        row = conn.execute("SELECT snapshot_json FROM broadcast_rooms WHERE LOWER(room_id) = LOWER(?)", (room_id,)).fetchone()
+    return json.loads(row["snapshot_json"]) if row else None
+
+
+def delete_broadcast_room_db(room_id: str) -> bool:
+    """Delete a Broadcast room from SQLite."""
+    with _db_conn() as conn:
+        cur = conn.execute("DELETE FROM broadcast_rooms WHERE LOWER(room_id) = LOWER(?)", (room_id,))
         return cur.rowcount > 0

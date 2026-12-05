@@ -10,6 +10,8 @@ from typing import Any
 
 from fastapi import WebSocket
 
+from . import db
+
 
 @dataclass
 class BroadcastRoom:
@@ -74,22 +76,57 @@ def create_room(
         position_sec=float(position_sec or 0.0),
         updated_at=time.time(),
         queue=list(queue or [])[:50],
+        listeners={"host": clean_host},
         chat=[
             {
                 "id": f"sys_{int(time.time() * 1000)}",
                 "sender": "System",
-                "text": f"{clean_host} started broadcast '{clean_title}'",
+                "text": f"{clean_host} started '{clean_title}'",
                 "isSystem": True,
                 "timestamp": int(time.time()),
             }
         ],
     )
     _ROOMS[room_id] = room
-    return room.to_snapshot()
+    snap = room.to_snapshot()
+    try:
+        db.upsert_broadcast_room(room_id, snap)
+    except Exception:
+        pass
+    return snap
+
+
+def _hydrate_room(snap: dict[str, Any]) -> BroadcastRoom:
+    listeners_map = {
+        str(l.get("id") or f"u_{i}"): str(l.get("name") or "Listener")
+        for i, l in enumerate(snap.get("listeners") or [])
+        if isinstance(l, dict)
+    }
+    if not listeners_map and snap.get("hostName"):
+        listeners_map = {"host": str(snap["hostName"])}
+    return BroadcastRoom(
+        room_id=snap["roomId"],
+        title=snap.get("title") or "Listening Room",
+        host_name=snap.get("hostName") or "Host",
+        created_at=float(snap.get("createdAt") or time.time()),
+        current_track=snap.get("currentTrack"),
+        is_playing=bool(snap.get("isPlaying")),
+        position_sec=float(snap.get("positionSec") or 0.0),
+        updated_at=time.time(),
+        queue=list(snap.get("queue") or [])[:50],
+        chat=list(snap.get("chat") or [])[-80:],
+        listeners=listeners_map,
+    )
 
 
 def list_rooms() -> list[dict[str, Any]]:
-    # Prune empty stale rooms older than 6 hours with no listeners
+    try:
+        for snap in db.list_broadcast_rooms_db():
+            rid = snap.get("roomId")
+            if rid and rid not in _ROOMS:
+                _ROOMS[rid] = _hydrate_room(snap)
+    except Exception:
+        pass
     now = time.time()
     stale = [rid for rid, r in _ROOMS.items() if not r.sockets and (now - r.updated_at) > 21600]
     for rid in stale:
@@ -99,19 +136,30 @@ def list_rooms() -> list[dict[str, Any]]:
 
 
 def get_room(room_id: str) -> BroadcastRoom | None:
-    rid = (room_id or "").strip().lower()
+    rid = (room_id or "").strip().rstrip("/").split("/")[-1].lower()
     for k, v in _ROOMS.items():
         if k.lower() == rid:
             return v
+    try:
+        snap = db.get_broadcast_room_db(rid)
+        if snap:
+            room = _hydrate_room(snap)
+            _ROOMS[room.room_id] = room
+            return room
+    except Exception:
+        pass
     return None
 
 
 def delete_room(room_id: str) -> BroadcastRoom | None:
-    rid = (room_id or "").strip().lower()
+    rid = (room_id or "").strip().rstrip("/").split("/")[-1].lower()
     target_key = next((k for k in _ROOMS if k.lower() == rid), None)
-    if not target_key:
-        return None
-    return _ROOMS.pop(target_key, None)
+    removed = _ROOMS.pop(target_key, None) if target_key else None
+    try:
+        db.delete_broadcast_room_db(rid)
+    except Exception:
+        pass
+    return removed
 
 
 def sync_room_state(
@@ -133,11 +181,16 @@ def sync_room_state(
     if queue is not None:
         room.queue = list(queue)[:50]
     room.updated_at = time.time()
-    return room.to_snapshot()
+    snap = room.to_snapshot()
+    try:
+        db.upsert_broadcast_room(room.room_id, snap)
+    except Exception:
+        pass
+    return snap
 
 
 def add_chat_message(room_id: str, sender: str, text: str, is_system: bool = False) -> dict[str, Any] | None:
-    room = _ROOMS.get(room_id.strip())
+    room = get_room(room_id)
     clean_text = (text or "").strip()[:500]
     if not room or not clean_text:
         return None
@@ -152,6 +205,10 @@ def add_chat_message(room_id: str, sender: str, text: str, is_system: bool = Fal
     if len(room.chat) > 150:
         room.chat = room.chat[-150:]
     room.updated_at = time.time()
+    try:
+        db.upsert_broadcast_room(room.room_id, room.to_snapshot())
+    except Exception:
+        pass
     return msg
 
 

@@ -431,9 +431,25 @@ async def api_stream(
     last_exc: Exception | None = None
     range_header = request.headers.get("range")
 
-    if video_id not in ("fallback", "direct"):
+    resolved_vid = video_id
+    if resolved_vid == "fallback" and title.strip():
         try:
-            info = await ytmusic_service.resolve_audio_stream(video_id)
+            import time as _t
+            skip_yt = (
+                os.environ.get("VERCEL") == "1"
+                and not ytmusic_service.get_ytdlp_cookiefile()
+                and _t.time() < ytmusic_service._BOT_BLOCKED_UNTIL
+            )
+            if not skip_yt:
+                found_vid = await ytmusic_service.resolve_video_id_for_track(title, artist)
+                if found_vid:
+                    resolved_vid = found_vid
+        except Exception:
+            pass
+
+    if resolved_vid not in ("fallback", "direct"):
+        try:
+            info = await ytmusic_service.resolve_audio_stream(resolved_vid)
             for attempt in range(2):
                 stream_url = info.get("url")
                 if not stream_url:
@@ -466,9 +482,9 @@ async def api_stream(
                 await client.aclose()
                 upstream = None
                 client = None
-                if upstream_status_retry := (attempt == 0):
+                if attempt == 0:
                     info = await ytmusic_service.resolve_audio_stream(
-                        video_id, player_clients=(None, "tv_embedded")
+                        resolved_vid, player_clients=(None, "tv_embedded")
                     )
         except Exception as exc:
             last_exc = exc

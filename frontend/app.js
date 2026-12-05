@@ -1,4 +1,4 @@
-import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ab";
+import { DspEngine, EQ_LABELS } from "/static/dsp.js?v=20261205ac";
 import {
   Aurora,
   ClickSpark,
@@ -10,7 +10,7 @@ import {
   PulseHeart,
   ShinyText,
   StarBorder,
-} from "/static/reactbits.js?v=20261205ab";
+} from "/static/reactbits.js?v=20261205ac";
 
 const { useState, useEffect, useRef, useCallback } = React;
 const html = htm.bind(React.createElement);
@@ -569,43 +569,47 @@ function App() {
     } catch {}
   }, []);
 
-  const connectBroadcastRoom = useCallback(async (roomId, asHost = false) => {
-    if (!roomId) return;
+  const connectBroadcastRoom = useCallback(async (rawRoomOrUrl, asHost = false) => {
+    const cleaned = String(rawRoomOrUrl || "").trim().replace(/\/+$/, "").split("/").pop().split("?")[0];
+    if (!cleaned) { showToast("Enter a room code or invite link"); return; }
     if (wsRef.current) { try { wsRef.current.close(); } catch {} wsRef.current = null; }
     localStorage.setItem("simppod_name", listenerName || "Listener");
     setIsRoomHost(asHost);
 
-    const res = await fetch(`/api/broadcast/rooms/${encodeURIComponent(roomId)}`);
-    if (!res.ok) { showToast("Broadcast room not found"); return; }
+    const res = await fetch(`/api/broadcast/rooms/${encodeURIComponent(cleaned)}`);
+    if (!res.ok) { showToast("Room not found — check the code or link"); return; }
     const initialSnap = (await res.json()).room;
     setActiveRoom(initialSnap);
+    setJoinCodeInput("");
     navigateTo("broadcast");
 
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/ws/broadcast/${encodeURIComponent(roomId)}?name=${encodeURIComponent(listenerName || "Listener")}`);
-    wsRef.current = ws;
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === "room_state" || msg.type === "state_update" || msg.type === "listeners_update") {
-          setActiveRoom((prev) => ({
-            ...msg.room,
-            chat: msg.room?.chat || prev?.chat || [],
-          }));
-        } else if (msg.type === "chat_message" && msg.message) {
-          setActiveRoom((prev) => prev ? { ...prev, chat: [...(prev.chat || []), msg.message] } : prev);
-        } else if (msg.type === "room_closed") {
-          setActiveRoom(null);
-          setIsRoomHost(false);
-          fetchBroadcastRooms();
-          showToast("Broadcast room closed");
-        } else if (msg.type === "reaction") {
-          showToast(`${msg.sender} reacted ${msg.emoji}`);
-        }
-      } catch {}
-    };
-    ws.onclose = () => { if (wsRef.current === ws) wsRef.current = null; };
-  }, [listenerName, navigateTo, showToast]);
+    try {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/broadcast/${encodeURIComponent(initialSnap.roomId)}?name=${encodeURIComponent(listenerName || "Listener")}`);
+      wsRef.current = ws;
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === "room_state" || msg.type === "state_update" || msg.type === "listeners_update") {
+            setActiveRoom((prev) => ({
+              ...msg.room,
+              chat: msg.room?.chat || prev?.chat || [],
+            }));
+          } else if (msg.type === "chat_message" && msg.message) {
+            setActiveRoom((prev) => prev ? { ...prev, chat: [...(prev.chat || []), msg.message] } : prev);
+          } else if (msg.type === "room_closed") {
+            setActiveRoom(null);
+            setIsRoomHost(false);
+            fetchBroadcastRooms();
+            showToast("Broadcast room closed");
+          } else if (msg.type === "reaction") {
+            showToast(`${msg.sender} reacted ${msg.emoji}`);
+          }
+        } catch {}
+      };
+      ws.onclose = () => { if (wsRef.current === ws) wsRef.current = null; };
+    } catch {}
+  }, [listenerName, navigateTo, fetchBroadcastRooms, showToast]);
 
   const leaveBroadcastRoom = useCallback(() => {
     if (wsRef.current) { try { wsRef.current.close(); } catch {} wsRef.current = null; }
@@ -1043,18 +1047,25 @@ function App() {
     }
   }, [activeRoom?.currentTrack?.videoId, activeRoom?.isPlaying, activeRoom?.positionSec, isRoomHost]);
 
-  // Periodic HTTP fallback polling when WebSocket is disconnected on mobile/restrictive networks
+  // Periodic HTTP fallback polling when WebSocket is disconnected on mobile/serverless
   useEffect(() => {
     if (!activeRoom?.roomId) return;
     const timer = setInterval(async () => {
       if (wsRef.current?.readyState === 1) return;
       try {
         const r = await fetch(`/api/broadcast/rooms/${encodeURIComponent(activeRoom.roomId)}`);
+        if (r.status === 404) {
+          setActiveRoom(null);
+          setIsRoomHost(false);
+          fetchBroadcastRooms();
+          showToast("Room closed by host");
+          return;
+        }
         if (r.ok) setActiveRoom((await r.json()).room);
       } catch {}
     }, 2000);
     return () => clearInterval(timer);
-  }, [activeRoom?.roomId]);
+  }, [activeRoom?.roomId, fetchBroadcastRooms, showToast]);
 
   const activeVerseText = lyrics.synced && activeLyricIdx >= 0
     ? lyrics.lines[activeLyricIdx]?.text
@@ -1799,15 +1810,15 @@ function App() {
                       }
                     }}>Start Broadcast</button>
 
-                    <div style=${{ borderTop: "1px solid var(--border)", paddingTop: "12px", marginTop: "4px", display: "flex", gap: "8px" }}>
+                    <form style=${{ borderTop: "1px solid var(--border)", paddingTop: "12px", marginTop: "4px", display: "flex", gap: "8px" }} onSubmit=${(e) => { e.preventDefault(); connectBroadcastRoom(joinCodeInput, false); }}>
                       <input
                         class="am-input"
                         value=${joinCodeInput}
                         onInput=${(e) => setJoinCodeInput(e.target.value)}
-                        placeholder="Enter room code (e.g. live-...)"
+                        placeholder="Paste room code or link"
                       />
-                      <button class="am-btn" onClick=${() => connectBroadcastRoom(joinCodeInput.trim(), false)}>Join</button>
-                    </div>
+                      <button class="am-btn am-btn-accent" type="submit">Join Room</button>
+                    </form>
                   </div>
 
                   <div class="bc-card">
@@ -1850,13 +1861,13 @@ function App() {
                           navigator.clipboard?.writeText(`${base}/listen/${activeRoom.roomId}`);
                           showToast("Invite link copied");
                         }}>Copy Link</button>
-                        <button class="am-btn am-btn-sm" onClick=${leaveBroadcastRoom}>Leave</button>
-                        <button class="am-btn am-btn-sm" style=${{ color: "var(--accent)" }} onClick=${async () => {
+                        <button class="am-btn am-btn-sm" onClick=${leaveBroadcastRoom}>Leave Room</button>
+                        <button class="am-btn am-btn-sm" style=${{ color: "var(--accent)", borderColor: "var(--accent)" }} onClick=${async () => {
                           const rid = activeRoom.roomId;
                           await fetch(`/api/broadcast/rooms/${encodeURIComponent(rid)}`, { method: "DELETE" });
                           leaveBroadcastRoom();
-                          showToast("Broadcast deleted");
-                        }}>Delete</button>
+                          showToast("Room deleted");
+                        }}>Delete Room</button>
                       </div>
                     </div>
 
@@ -1891,8 +1902,20 @@ function App() {
                       <strong>Chat</strong>
                       <div style=${{ display: "flex", gap: "4px" }}>
                         ${["🔥", "❤️", "🎧"].map((em) => html`
-                          <button key=${em} class="am-btn am-btn-sm" onClick=${() => {
-                            wsRef.current?.send(JSON.stringify({ type: "reaction", emoji: em }));
+                          <button key=${em} class="am-btn am-btn-sm" onClick=${async () => {
+                            if (wsRef.current?.readyState === 1) {
+                              wsRef.current.send(JSON.stringify({ type: "reaction", emoji: em }));
+                            } else {
+                              const r = await fetch(`/api/broadcast/rooms/${encodeURIComponent(activeRoom.roomId)}/chat`, {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ sender: listenerName || "Listener", text: em }),
+                              });
+                              if (r.ok) {
+                                const msg = (await r.json()).message;
+                                setActiveRoom((prev) => prev ? { ...prev, chat: [...(prev.chat || []), msg] } : prev);
+                              }
+                            }
                           }}>${em}</button>
                         `)}
                       </div>

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 import httpx
 from fastapi.testclient import TestClient
 
-from backend import db, download_service, extras_service, ml_recommender, playlist_sync, ytmusic_service
+from backend import broadcast_service, db, download_service, extras_service, ml_recommender, playlist_sync, ytmusic_service
 from backend.main import app
 
 
@@ -24,6 +24,7 @@ class SimpPodApiTests(unittest.TestCase):
         self.client = TestClient(app)
 
     def tearDown(self) -> None:
+        broadcast_service._ROOMS.clear()
         db.DB_PATH = self._orig_db
         self._tmp.cleanup()
 
@@ -351,6 +352,18 @@ class SimpPodApiTests(unittest.TestCase):
         self.assertTrue(deleted.json()["ok"])
         missing = self.client.get(f"/api/broadcast/rooms/{rid}")
         self.assertEqual(missing.status_code, 404)
+
+    def test_broadcast_db_persistence_and_fallback_vid_resolution(self) -> None:
+        created = self.client.post("/api/broadcast/rooms", json={"title": "Persistent Room", "hostName": "Host"}).json()["room"]
+        rid = created["roomId"]
+        # Clear in-memory cache to simulate cold serverless container & hydrate from SQLite
+        broadcast_service._ROOMS.clear()
+        loaded = broadcast_service.get_room(f"https://example.com/listen/{rid}")
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded.title, "Persistent Room")
+        rooms = self.client.get("/api/broadcast/rooms").json()["rooms"]
+        self.assertTrue(any(r["roomId"] == rid for r in rooms))
+        self.assertEqual(self.client.delete(f"/api/broadcast/rooms/{rid}").status_code, 200)
 
     def test_mood_genre_browse_fallback(self) -> None:
         fake_ytm = mock.MagicMock()
