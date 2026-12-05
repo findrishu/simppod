@@ -444,7 +444,17 @@ async def api_stream(
                     if key.lower() not in {"host", "range"}
                 }
                 upstream_headers.setdefault("User-Agent", "Mozilla/5.0")
-                upstream_headers["Range"] = range_header or "bytes=0-"
+                bounded_range = "bytes=0-1048575"
+                if range_header and range_header.lower().startswith("bytes="):
+                    spec = range_header[6:].strip()
+                    if "-" in spec:
+                        s_part, e_part = spec.split("-", 1)
+                        if s_part.isdigit() and not e_part.strip():
+                            s_val = int(s_part)
+                            bounded_range = f"bytes={s_val}-{s_val + 1048575}"
+                        elif s_part.isdigit() and e_part.strip().isdigit():
+                            bounded_range = f"bytes={s_part}-{e_part.strip()}"
+                upstream_headers["Range"] = bounded_range
 
                 client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True)
                 req = client.build_request("GET", stream_url, headers=upstream_headers)
